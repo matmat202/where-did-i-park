@@ -597,6 +597,23 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   check('ruleNow: overnight rule off at 3 am, back at 4 pm', ruleNow(RULES.evening, stanfordClock(TUE_3AM)).text === 'not enforced until 4 pm');
   check('ruleNow: 24/7 is always on', ruleNow(RULES.always, stanfordClock(SAT_NOON)).on === true);
 
+  // clockLabel's own two boundaries. 12:00 and 24:00 are the only hours where `h % 12` is 0
+  // (so the `|| 12` fallback fires) and where the am/pm comparison sits exactly on 12. No
+  // shipped rule ends at either -- permit and visitor stop at 16, the Oval at 18, the evening
+  // rule at 26 (= 2 am) -- so the hours are reachable only through a rule handed in, which is
+  // what ruleNow takes. index.html prints this text verbatim, so "13 pm" would ship.
+  const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+  check('clockLabel: a rule ending at noon says 12 pm, not 0 pm or 13 pm',
+    ruleNow({ label: 'noon', days: EVERY_DAY, from: 6, to: 12 }, { day: 1, hour: 7 }).text === 'enforced until 12 pm');
+  check('clockLabel: a rule starting at noon says 12 pm',
+    ruleNow({ label: 'noon', days: EVERY_DAY, from: 12, to: 18 }, { day: 1, hour: 9 }).text === 'not enforced until 12 pm');
+  check('clockLabel: a rule ending at midnight says 12 am (24 % 24 = 0, not the 24/7 case)',
+    ruleNow({ label: 'mid', days: EVERY_DAY, from: 6, to: 24 }, { day: 1, hour: 7 }).text === 'enforced until 12 am');
+  check('clockLabel: a rule starting at midnight says 12 am',
+    ruleNow({ label: 'mid', days: EVERY_DAY, from: 0, to: 9 }, { day: 1, hour: 10 }).text === 'not enforced until tomorrow 12 am');
+  check('clockLabel: 13:00 is 1 pm (the hour either side of the % 12 wrap)',
+    ruleNow({ label: 'one', days: EVERY_DAY, from: 6, to: 13 }, { day: 1, hour: 7 }).text === 'enforced until 1 pm');
+
   const M = [[37.4000, -122.1600, 'C'], [37.4001, -122.1600, 'V'], [37.4100, -122.1600, 'O']];
   const ring = [[37.4200, -122.1700], [37.4200, -122.1690], [37.4210, -122.1690], [37.4210, -122.1700]];
   const Lt = [['ACV', 'Test Garage', [ring]]];
@@ -724,6 +741,34 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   check('freeNext: Wed before Thanksgiving frees at 4 pm until Mon 6 am', wedTg?.label === '4 pm today' && wedTg.rows[0].text === 'not enforced until Mon 6 am', JSON.stringify(wedTg?.rows[0]));
   const realNext = freeNext({ lat: 37.4275, lon: -122.1697 }, real, MON_10AM);
   check('freeNext: real data from the Quad at 10 am frees at 4 pm, several lots', realNext?.label === '4 pm today' && realNext.count >= 5 && realNext.rows.length === 5);
+  // freeNext's OWN default maxM, not freeLots' -- the same 1.5 km edge as the freeLots test
+  // below, reached without passing maxM, so a changed default shows up here.
+  const fnBox = (q, d = 0.0002) => [[q.lat - d, q.lon - d], [q.lat - d, q.lon + d], [q.lat + d, q.lon + d], [q.lat + d, q.lon - d]];
+  const farLot = [['C', 'Out', [fnBox(offset(near, 1500.5, 0))]]];
+  const nearLot = [['C', 'In', [fnBox(offset(near, 1499.5, 0))]]];
+  check('freeNext: the default 1.5 km applies here too -- 1500.5 m out, 1499.5 m in',
+    freeNext(near, { lots: farLot, shared: [] }, MON_10AM) === null
+    && freeNext(near, { lots: farLot, shared: [] }, MON_10AM, { maxM: 1501 })?.label === '4 pm today'
+    && freeNext(near, { lots: nearLot, shared: [] }, MON_10AM)?.label === '4 pm today');
+  // Why freeNext's label is always "<h> today" on the shipped data, and why that matters:
+  // every rule freeLots can reach (permit 6-16, Oval 6-18, visitor 8-16) lapses before
+  // midnight, so the first free hour is always the same Stanford day. The 'tomorrow' and
+  // weekday arms of the label are therefore unreachable -- and so UNTESTED, which is why
+  // mutating them survives. One context per mapped rule, not just the real map: with only
+  // the real map a single overnight rule stays hidden, because some other lot nearby is
+  // still free at night. Measured 2026-12-01 against a copy of zone.js: control 'today'
+  // only; permit, Oval or visitor pushed past midnight ON ITS OWN each adds 'tomorrow'.
+  {
+    const oneLot = t => ({ lots: [[t, t, [fnBox(near)]]], shared: [] });
+    const ctxs = [oneLot('C'), oneLot('O'), oneLot('V'), real];
+    const labels = new Set();
+    for (const ctx of ctxs) for (let d = 0; d < 14; d++) for (let hh = 0; hh < 24; hh++) {
+      const t = new Date(Date.parse('2026-11-23T08:00:00Z') + d * 864e5 + hh * 36e5);
+      const r = freeNext(near, ctx, t); if (r) labels.add(r.label.replace(/^\d+ (am|pm) /, ''));
+    }
+    check('freeNext: every answer is same-day, so the tomorrow/weekday arms are dead code',
+      labels.size === 1 && labels.has('today'), [...labels].sort().join());
+  }
   check('freeLots: limit caps the list', freeLots(near, { lots: FL }, SAT_NOON, { limit: 1 }).length === 1);
   const quad = { lat: 37.4275, lon: -122.1697 };
   const realSat = freeLots(quad, real, SAT_NOON);
