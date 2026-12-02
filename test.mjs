@@ -806,6 +806,19 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
     ruleNow(P, stanfordClock(THANKS_10AM)).on === false
     && ruleNow(P, stanfordClock(THANKS_10AM)).text === 'not enforced until Mon 6 am (university holiday)');
   check('holiday: Oval and visitor are lifted too', !ruleNow(RULES.oval, stanfordClock(THANKS_10AM)).on && !ruleNow(RULES.visitor, stanfordClock(BLACKFRI)).on);
+  // visitorLate is the FOURTH rule carrying `holidays: true`, and the line above checked the
+  // other three. Dropping its flag changed what the page says and nothing caught it
+  // (mutwatch, 2026-12-02). The posted policy makes no distinction -- holidayNote itself
+  // promises "permit, Oval and visitor parking not enforced today" -- so the 6 am-6 pm
+  // visitor lots have to be lifted exactly like the 8 am-4 pm ones. Checked through the lot
+  // a reader actually opens, not just the rule, so the LOT_RULES mapping is in the path too.
+  check('holiday: the 6 am-6 pm visitor lots are lifted as well',
+    !ruleNow(RULES.visitorLate, stanfordClock(THANKS_10AM)).on
+    && ruleNow(RULES.visitorLate, stanfordClock(THANKS_10AM)).text === 'not enforced until Mon 6 am (university holiday)',
+    JSON.stringify(ruleNow(RULES.visitorLate, stanfordClock(THANKS_10AM))));
+  check('holiday: ...so the LKSC lot reads as free on Thanksgiving, not enforced until 6 pm',
+    zoneLine(zoneAt(lksc, real), THANKS_10AM) === 'visitor · not enforced until Mon 6 am (university holiday)',
+    zoneLine(zoneAt(lksc, real), THANKS_10AM));
   check('holiday: the day before skips Thu+Fri to Mon, with no holiday tag today',
     ruleNow(P, stanfordClock(WED_BEFORE_5PM)).text === 'not enforced until Mon 6 am');
   check('holiday: hoursFree Wed 5 pm before Thanksgiving is 109 h (to Mon 6 am)', hoursFree(P, stanfordClock(WED_BEFORE_5PM)) === 109);
