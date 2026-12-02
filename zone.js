@@ -17,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v14';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v15';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -263,11 +263,14 @@ export function moveBy(zone, date = new Date(), { within = 18 } = {}) {
 }
 
 const pad2 = n => String(n).padStart(2, '0');
-const icsEsc = s => String(s).replace(/[\;,]/g, c => '\\' + c).replace(/\n/g, '\\n');
+// RFC 5545 TEXT: backslash first, then ; and , — a typed note can hold any of them.
+const icsEsc = s => String(s).replace(/[\\;,]/g, c => '\\' + c).replace(/\r?\n/g, '\\n');
 /**
  * A one-event calendar file for moveBy(): the event sits at the enforcement start in
  * Stanford time (TZID, so the phone's zone and DST don't move it) and alarms 30 minutes
  * before. The UID is per spot and start, so re-adding the same reminder replaces it.
+ * The spot's note ("Level 3, row C") rides in the description and on the alarm itself,
+ * which is the one line a phone shows when it fires.
  */
 export function moveByICS(mb, spot, stamp = new Date()) {
   const z = stamp.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
@@ -286,7 +289,8 @@ export function moveByICS(mb, spot, stamp = new Date()) {
     `DTSTART;TZID=America/Los_Angeles:${d}${t}`, `DTEND;TZID=America/Los_Angeles:${d}${end}`,
     `SUMMARY:${icsEsc(`Move the car: ${mb.kind} enforced from ${clockLabel(mb.hour)}`)}`,
     `GEO:${spot.lat.toFixed(5)};${spot.lon.toFixed(5)}`, `LOCATION:${icsEsc(where)}`,
-    `DESCRIPTION:${icsEsc('Default Stanford enforcement hours; a posted sign always wins.')}`,
-    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT30M', 'DESCRIPTION:Move the car', 'END:VALARM',
+    `DESCRIPTION:${icsEsc((spot.note ? `${spot.note}\n` : '') + 'Default Stanford enforcement hours; a posted sign always wins.')}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT30M',
+    `DESCRIPTION:${icsEsc(spot.note ? `Move the car (${spot.note})` : 'Move the car')}`, 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR'].join('\r\n') + '\r\n';
 }

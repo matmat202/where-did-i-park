@@ -684,6 +684,17 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
     icsP.includes('\r\nUID:20261026T060000-374275112216974@where-did-i-park\r\n'),
     icsP.split('\r\n').find(l => l.startsWith('UID:')));
 
+  // The spot's note rides on the alarm (the line a phone shows when it fires) and the
+  // description; a backslash, semicolon or comma in it is escaped, backslash first.
+  const icsN = moveByICS(mbC, { lat: 37.42, lon: -122.165, note: 'P2 lvl 3; row C, by 4\\5' }, at('2026-10-25T00:00:00Z'));
+  const valarm = icsN.split('BEGIN:VALARM')[1] || '';
+  check('moveByICS: the alarm names the note, escaped',
+    valarm.includes('\r\nDESCRIPTION:Move the car (P2 lvl 3\\; row C\\, by 4\\\\5)\r\n'), valarm.split('\r\n').find(l => l.startsWith('DESCRIPTION')));
+  check('moveByICS: the event description leads with the note',
+    icsN.includes('\r\nDESCRIPTION:P2 lvl 3\\; row C\\, by 4\\\\5\\nDefault Stanford'), icsN.split('\r\n').find(l => l.startsWith('DESCRIPTION')));
+  check('moveByICS: no note, the alarm reads plain "Move the car"',
+    ics.includes('\r\nDESCRIPTION:Move the car\r\n') && ics.includes('\r\nDESCRIPTION:Default Stanford'));
+
   // The real bundled data.
   check('zones.js: markers well-formed, all four kinds present',
     MARKERS.length > 200 && MARKERS.every(m => m.length === 3 && Number.isFinite(m[0]) && /^[ACOVT]$/.test(m[2]))

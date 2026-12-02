@@ -77,6 +77,14 @@ h1 em{font-style:normal;color:var(--accent)}
 .sincewhen{color:var(--muted);font-size:12.5px;margin-top:7px;font-variant-numeric:tabular-nums}
 .answer .guide{padding:0 18px 14px}
 .answer .guide:has(> [hidden]){display:none}
+.spotnote{display:flex;align-items:center;gap:10px;padding:0 18px 14px}
+.spotnote[hidden]{display:none}
+.spotnote label{font-family:var(--f-sign);text-transform:uppercase;letter-spacing:.06em;font-size:12px;color:var(--ink-2)}
+/* 16 px: iOS zooms the page into any smaller field it focuses. */
+.spotnote input{flex:1;min-width:0;font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line);
+  border-radius:var(--r);background:var(--surface);color:var(--ink)}
+.spotnote input::placeholder{color:var(--muted);opacity:1}
+.spotnote input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .answer .strip{background:var(--sunk);border-top:1px solid var(--line);padding:9px 18px;
   font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 16px}
 .answer.none .dist{color:var(--muted);font-size:clamp(19px,4.6vw,24px);font-family:var(--f-body);
@@ -201,6 +209,9 @@ a{color:var(--link)}
       <button class="primary" id="btn-settle" type="button">Save it now</button>
       <button id="btn-dismiss" type="button" hidden>Not where I parked</button></div>
     <div class="guide"><button class="primary" id="btn-guide" type="button" hidden>Guide me to it</button></div>
+    <div class="spotnote" id="spotnote" hidden><label for="note">Note</label>
+      <input id="note" type="text" maxlength="80" autocomplete="off" enterkeyhint="done"
+             placeholder="Level 3, row C, by the stairs"></div>
     <div class="strip" id="strip"><span>No parking event stored.</span></div>
   </section>
 
@@ -273,10 +284,10 @@ a{color:var(--link)}
 </div>
 
 <script type="module">
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, STATE } from './detector.js?v=park-v14';
-import { LANDMARKS } from './landmarks.js?v=park-v14';
-import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v14';
-import { MARKERS, LOTS } from './zones.js?v=park-v14';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, STATE } from './detector.js?v=park-v15';
+import { LANDMARKS } from './landmarks.js?v=park-v15';
+import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v15';
+import { MARKERS, LOTS } from './zones.js?v=park-v15';
 const awake = screenKeeper(navigator, document);
 // Apple Maps ships on every iPhone, iPad and Mac, so those get its walking route.
 const APPLE = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
@@ -367,6 +378,25 @@ function restorePending(now = Date.now()){
 /* ---------- storage ---------- */
 function save(p){ try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {} paint(); }
 function load(){ try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } }
+/* GPS cannot say which floor of a parking structure the car is on, and no stream of fixes
+   ever will; the person standing next to it can. The note belongs to one spot: a new park
+   is a fresh object without one, so last week's "level 3" never labels today's car. */
+function paintNote(p){
+  const box = $('spotnote'), el = $('note');
+  box.hidden = !p;
+  const spot = p ? String(p.atMs) : '';
+  // Not while typing into it (paint() runs every 30 s), unless the spot itself changed.
+  if (el.dataset.spot !== spot || document.activeElement !== el) el.value = p?.note || '';
+  el.dataset.spot = spot;
+}
+$('note').oninput = e => {
+  const p = load();
+  if (!p || String(p.atMs) !== e.target.dataset.spot) return;
+  const v = e.target.value.trim();
+  if (v) p.note = v.slice(0, 80); else delete p.note;
+  try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {}
+};
+$('note').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 function forget(){ try { localStorage.removeItem(KEY); } catch {} det.parked = null; stopGuide(); paint(); }
 
 /* ---------- painting ---------- */
@@ -382,6 +412,7 @@ function paint(){
   paintPending();
   const p = load();
   paintGuide(p);
+  paintNote(p);
   const a = $('answer');
   if (!p){
     a.classList.add('none');
@@ -458,7 +489,8 @@ function paint(){
     rem.textContent = `remind me to move it by ${mb.label}`;
     rem.addEventListener('click', ev => {
       ev.preventDefault();
-      const url = URL.createObjectURL(new Blob([moveByICS(mb, p)], { type: 'text/calendar' }));
+      // load(), not the p this strip was built from: a note typed since then must ride along.
+      const url = URL.createObjectURL(new Blob([moveByICS(mb, load() || p)], { type: 'text/calendar' }));
       const a = Object.assign(document.createElement('a'), { href: url, download: 'move-the-car.ics' });
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
