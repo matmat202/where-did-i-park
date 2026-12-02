@@ -5,6 +5,7 @@
  *   A, C, E and shared commuter lots   Mon-Fri 6 am - 4 pm
  *   A at the Oval                      Mon-Fri 6 am - 6 pm
  *   visitor                            Mon-Fri 8 am - 4 pm
+ *   visitor at Beckman/Li Ka Shing (L-15)  Mon-Fri 6 am - 6 pm   (LOT_RULES; re-read 2026-12-01)
  *   Blackwelder / EVGR-A shared lot    'C' permits 4 pm - 2 am, every day
  *   Quillen Ct, EVGR North, Hulme Ct   24 hours, every day
  * University holidays lift the commuter, Oval and visitor rules ("enforcement remains as
@@ -16,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v13';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v14';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -37,10 +38,19 @@ export const RULES = {
   permit: { label: 'permit', days: WEEKDAYS, from: 6, to: 16, holidays: true },
   oval: { label: 'Oval A', days: WEEKDAYS, from: 6, to: 18, holidays: true },
   visitor: { label: 'visitor', days: WEEKDAYS, from: 8, to: 16, holidays: true },
+  visitorLate: { label: 'visitor', days: WEEKDAYS, from: 6, to: 18, holidays: true },
   evening: { label: "'C'", days: EVERY, from: 16, to: 26 },   // 26 = 2 am the next day
   always: { label: 'resident', days: EVERY, from: 0, to: 24 },
 };
 const GROUP = { A: 'permit', C: 'permit', O: 'oval', V: 'visitor' };
+/**
+ * Lots whose posted default differs from their type's, by mapped lot name -> { type: rule }.
+ * "Beckman Center/Li Ka Shing Center Lot (L-15): Monday through Friday, 6 a.m. to 6 p.m."
+ * is the lot OSM calls 'LKSC Parking Lot' (291 Campus Dr, between the two buildings).
+ * Until park-v14 the page called it free from 4 pm and listed it first in Lots near me.
+ */
+export const LOT_RULES = { 'LKSC Parking Lot': { V: 'visitorLate' } };
+const groupOf = (t, lot) => LOT_RULES[lot]?.[t] || GROUP[t];
 
 /** Shared resident/commuter lots with their own hours, as circles around the buildings. */
 export const SHARED = [
@@ -146,13 +156,13 @@ export function zoneLine(zone, date = new Date()) {
   const now = stanfordClock(date);
   if (zone.shared) return `${zone.shared.name} · ${RULES[zone.shared.rule].label} ${ruleNow(RULES[zone.shared.rule], now).text}`;
   const groups = {};
-  for (const t of zone.types) if (GROUP[t]) (groups[GROUP[t]] ||= []).push(t);
+  for (const t of zone.types) if (groupOf(t, zone.lot)) (groups[groupOf(t, zone.lot)] ||= []).push(t);
   const parts = Object.entries(groups).map(([g, ts]) => {
     const name = g === 'permit' ? `${ts.join('/')} permit` : RULES[g].label;
     return `${name} · ${ruleNow(RULES[g], now).text}`;
   });
   if (zone.types.includes('T')) parts.push('20-min spaces as posted');
-  return groups.permit || groups.oval || groups.visitor ? parts.join('; ') : null;
+  return Object.keys(groups).length ? parts.join('; ') : null;
 }
 
 /** Hours from Stanford-time {day, hour} until `rule` is next enforced: 0 if it is now. */
@@ -187,10 +197,10 @@ export function freeLots(p, { lots, shared = SHARED }, date = new Date(), { maxM
     if (m > maxM) continue;
     rows.nearby++;
     let best = null;
-    for (const g of new Set([...types].map(t => GROUP[t]).filter(Boolean))) {
+    for (const g of new Set([...types].map(t => groupOf(t, name)).filter(Boolean))) {
       const h = hoursFree(RULES[g], now);
       if (h > 0 && (!best || h > best.h)) {
-        const ts = [...types].filter(t => GROUP[t] === g).join('/');
+        const ts = [...types].filter(t => groupOf(t, name) === g).join('/');
         best = { h, kind: g === 'permit' ? `${ts} permit` : RULES[g].label, text: ruleNow(RULES[g], now).text };
       }
     }
@@ -237,7 +247,7 @@ export function moveBy(zone, date = new Date(), { within = 18 } = {}) {
   const now = stanfordClock(date);
   const kinds = zone.shared
     ? [[zone.shared.rule, `${zone.shared.name} (${RULES[zone.shared.rule].label})`]]
-    : Object.entries([...zone.types].reduce((g, t) => (GROUP[t] && (g[GROUP[t]] ||= []).push(t), g), {}))
+    : Object.entries([...zone.types].reduce((g, t) => (groupOf(t, zone.lot) && (g[groupOf(t, zone.lot)] ||= []).push(t), g), {}))
         .map(([g, ts]) => [g, g === 'permit' ? `${ts.join('/')} permit` : RULES[g].label]);
   let best = null;
   for (const [g, kind] of kinds) {

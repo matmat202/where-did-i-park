@@ -6,7 +6,7 @@
  */
 import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, DEFAULTS } from './detector.js';
 import { LANDMARKS } from './landmarks.js';
-import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS } from './zone.js';
+import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, LOT_RULES } from './zone.js';
 import { MARKERS, LOTS } from './zones.js';
 
 const ORIGIN = { lat: 37.4275, lon: -122.1697 };   // Stanford-ish
@@ -697,6 +697,23 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   const garage = LOTS.find(l => l[1] === 'Roth Way Garage');
   const cen = garage && garage[2][0].reduce((a, p, i, r) => [a[0] + p[0] / r.length, a[1] + p[1] / r.length], [0, 0]);
   check('real data: inside Roth Way Garage reads its lot set', !!cen && zoneAt({ lat: cen[0], lon: cen[1] }, real)?.lot === 'Roth Way Garage');
+
+  // Beckman/Li Ka Shing (L-15): visitor enforced 6 am - 6 pm, not the default 8 - 4. Only that
+  // lot: Pasteur Visitor Garage A, 300 m away, keeps the default.
+  const ctr = name => { const l = LOTS.find(x => x[1] === name); return l && l[2][0].reduce((a, p, i, r) => ({ lat: a.lat + p[0] / r.length, lon: a.lon + p[1] / r.length }), { lat: 0, lon: 0 }); };
+  check('LOT_RULES: every overridden lot exists in zones.js with that type',
+    Object.entries(LOT_RULES).every(([n, o]) => LOTS.some(l => l[1] === n && Object.keys(o).every(t => l[0].includes(t)))));
+  const lksc = ctr('LKSC Parking Lot'), pasteur = ctr('Pasteur Visitor Garage A');
+  const MON_7PM = at('2026-10-27T02:00:00Z');
+  check('LKSC lot: visitor enforced until 6 pm at 5 pm Monday', zoneLine(zoneAt(lksc, real), MON_5PM) === 'visitor · enforced until 6 pm',
+    zoneLine(zoneAt(lksc, real), MON_5PM));
+  check('LKSC lot: already enforced at 7 am (6 am start)', zoneLine(zoneAt(lksc, real), MON_7AM) === 'visitor · enforced until 6 pm');
+  check('LKSC lot: free at 7 pm, until tomorrow 6 am', zoneLine(zoneAt(lksc, real), MON_7PM) === 'visitor · not enforced until tomorrow 6 am'
+    && moveBy(zoneAt(lksc, real), MON_7PM)?.label === 'tomorrow 6 am');
+  check('Pasteur visitor garage keeps 8 am - 4 pm', zoneLine(zoneAt(pasteur, real), MON_5PM) === 'visitor · not enforced until tomorrow 8 am');
+  const lk5 = freeLots(lksc, real, MON_5PM, { maxM: 400, limit: Infinity }).map(r => r.lot);
+  check('freeLots at 5 pm Monday: not LKSC, still Pasteur', !lk5.includes('LKSC Parking Lot') && lk5.includes('Pasteur Visitor Garage A'), lk5.join(', '));
+  check('freeNext: the LKSC lot alone frees at 6 pm', freeNext(lksc, { lots: LOTS.filter(l => l[1] === 'LKSC Parking Lot') }, MON_5PM)?.label === '6 pm today');
 
   // freeLots: the inverse question, "where may I park right now with no permit?"
   check('hoursFree: 0 while enforced', hoursFree(P, stanfordClock(MON_10AM)) === 0);
