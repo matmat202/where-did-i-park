@@ -17,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v16';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v17';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -41,6 +41,7 @@ export const RULES = {
   visitorLate: { label: 'visitor', days: WEEKDAYS, from: 6, to: 18, holidays: true },
   evening: { label: "'C'", days: EVERY, from: 16, to: 26 },   // 26 = 2 am the next day
   always: { label: 'resident', days: EVERY, from: 0, to: 24 },
+  hospital: { label: 'hospital pay garage', days: EVERY, from: 0, to: 24, paid: true },
 };
 const GROUP = { A: 'permit', C: 'permit', O: 'oval', V: 'visitor' };
 /**
@@ -48,8 +49,13 @@ const GROUP = { A: 'permit', C: 'permit', O: 'oval', V: 'visitor' };
  * "Beckman Center/Li Ka Shing Center Lot (L-15): Monday through Friday, 6 a.m. to 6 p.m."
  * is the lot OSM calls 'LKSC Parking Lot' (291 Campus Dr, between the two buildings).
  * Until park-v14 the page called it free from 4 pm and listed it first in Lots near me.
+ * Pasteur Visitor Garage is Stanford Health Care's, not the university's: "Available 7 days
+ * a week, 24 hours a day", first 2 hours free then up to $18 a day, card only, with no free
+ * hours (stanfordhealthcare.org/for-patients-visitors/locations-and-parking/pasteur-visitor-
+ * garage.html, read 2026-12-03). Until park-v17 its campus-map 'V' made it "not enforced"
+ * after 4 pm and on weekends, and Lots near me sent people to it as free.
  */
-export const LOT_RULES = { 'LKSC Parking Lot': { V: 'visitorLate' } };
+export const LOT_RULES = { 'LKSC Parking Lot': { V: 'visitorLate' }, 'Pasteur Visitor Garage A': { V: 'hospital' } };
 const groupOf = (t, lot) => LOT_RULES[lot]?.[t] || GROUP[t];
 
 /** Shared resident/commuter lots with their own hours, as circles around the buildings. */
@@ -130,7 +136,7 @@ const clockLabel = h => {
 /** { on, text } for one rule at Stanford-time {day, hour}. */
 export function ruleNow(rule, now) {
   const { day, hour } = now;
-  if (rule.from === 0 && rule.to === 24) return { on: true, text: 'enforced 24/7' };
+  if (rule.from === 0 && rule.to === 24) return { on: true, text: rule.paid ? 'paid at all hours' : 'enforced 24/7' };
   const yesterday = (day + 6) % 7;
   if (rule.days.includes(day) && hour >= rule.from && hour < rule.to && !lifted(rule, now, 0))
     return { on: true, text: `enforced until ${clockLabel(rule.to)}` };
