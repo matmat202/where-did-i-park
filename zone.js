@@ -17,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v17';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v18';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -52,7 +52,7 @@ const GROUP = { A: 'permit', C: 'permit', O: 'oval', V: 'visitor' };
  * Pasteur Visitor Garage is Stanford Health Care's, not the university's: "Available 7 days
  * a week, 24 hours a day", first 2 hours free then up to $18 a day, card only, with no free
  * hours (stanfordhealthcare.org/for-patients-visitors/locations-and-parking/pasteur-visitor-
- * garage.html, read 2026-12-03). Until park-v17 its campus-map 'V' made it "not enforced"
+ * garage.html, read 2026-12-03). Until park-v18 its campus-map 'V' made it "not enforced"
  * after 4 pm and on weekends, and Lots near me sent people to it as free.
  */
 export const LOT_RULES = { 'LKSC Parking Lot': { V: 'visitorLate' }, 'Pasteur Visitor Garage A': { V: 'hospital' } };

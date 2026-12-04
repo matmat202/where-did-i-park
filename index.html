@@ -80,6 +80,8 @@ h1 em{font-style:normal;color:var(--accent)}
 .answer .guide:not(:has(> :not([hidden]))){display:none}
 .spotnote{display:flex;align-items:center;gap:10px;padding:0 18px 14px}
 .spotnote[hidden]{display:none}
+.heat{margin:0;padding:0 18px 14px;font-size:14px;color:var(--ink-2)}
+.heat[hidden]{display:none}
 .spotnote label{font-family:var(--f-sign);text-transform:uppercase;letter-spacing:.06em;font-size:12px;color:var(--ink-2)}
 /* 16 px: iOS zooms the page into any smaller field it focuses. */
 .spotnote input{flex:1;min-width:0;font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line);
@@ -210,7 +212,9 @@ a{color:var(--link)}
       <button class="primary" id="btn-settle" type="button">Save it now</button>
       <button id="btn-dismiss" type="button" hidden>Not where I parked</button></div>
     <div class="guide"><button class="primary" id="btn-guide" type="button" hidden>Guide me to it</button>
-      <button id="btn-share" type="button" hidden>Share spot</button></div>
+      <button id="btn-share" type="button" hidden>Share spot</button>
+      <button id="btn-heat" type="button" hidden>How hot is the car?</button></div>
+    <p class="heat" id="heat" role="status" hidden></p>
     <div class="spotnote" id="spotnote" hidden><label for="note">Note</label>
       <input id="note" type="text" maxlength="80" autocomplete="off" enterkeyhint="done"
              placeholder="Level 3, row C, by the stairs"></div>
@@ -280,16 +284,22 @@ a{color:var(--link)}
     <p><b>Known limit:</b> phone browsers suspend geolocation when you switch apps or lock
        the screen, so the page must stay open and in front for automatic detection to see
        the whole trip. If it misses one, <b>Mark spot now</b> always works.</p>
-    <p>Positions are kept in this browser's local storage and are never uploaded.</p>
+    <p>Positions are kept in this browser's local storage and are never uploaded. <b>How hot
+       is the car?</b> is the one exception, and only after you tap it: it sends an area
+       rounded to ~11 km to <a href="https://open-meteo.com/">Open-Meteo</a> for the outside
+       temperature, then adds the rise measured in a closed car in full sun (McLaren et al.,
+       <i>Pediatrics</i> 2005: ~41 °F in the first hour, range 28–49 °F). An estimate, not a
+       thermometer.</p>
     <p>Building names near Stanford © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, bundled with the page.</p>
   </footer>
 </div>
 
 <script type="module">
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v17';
-import { LANDMARKS } from './landmarks.js?v=park-v17';
-import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v17';
-import { MARKERS, LOTS } from './zones.js?v=park-v17';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v18';
+import { LANDMARKS } from './landmarks.js?v=park-v18';
+import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v18';
+import { MARKERS, LOTS } from './zones.js?v=park-v18';
+import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v18';
 const awake = screenKeeper(navigator, document);
 // Apple Maps ships on every iPhone, iPad and Mac, so those get its walking route.
 const APPLE = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
@@ -399,6 +409,33 @@ $('note').oninput = e => {
   try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {}
 };
 $('note').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+/* ---------- cabin heat (heat.js) ----------
+ * Opt-in, because it is the one thing that talks to a server: the first tap sends a 0.1°
+ * (~11 km) rounded area to Open-Meteo for the outside temperature; the spot never leaves. */
+const HEATKEY = 'park-finder/heat-ok', WX_MAX_MS = 15 * 60_000;
+let wx = null;   // { at, key, data }
+function paintHeat(p){
+  const btn = $('btn-heat'), out = $('heat');
+  const car = p && p.mode !== 'bike';
+  let ok = false; try { ok = localStorage.getItem(HEATKEY) === '1'; } catch {}
+  btn.hidden = !car || ok;
+  if (!car || !ok){ out.hidden = true; return; }
+  const c = coarse(p), key = `${c.lat},${c.lon}`;
+  if (!wx || wx.key !== key || Date.now() - wx.at > WX_MAX_MS) fetchWx(p, key);
+  if (!wx || wx.key !== key || !wx.data){ out.hidden = !wx?.failed; out.textContent = 'No outside temperature (offline?) — no cabin estimate.'; return; }
+  out.hidden = false;
+  out.textContent = heatLine(cabinEstimate(wx.data, (Date.now() - p.atMs) / 60000));
+}
+function fetchWx(p, key){
+  if (wx?.pending === key) return;
+  wx = { ...(wx?.key === key ? wx : {}), pending: key };
+  fetch(weatherURL(p)).then(r => r.ok ? r.json() : null).catch(() => null).then(j => {
+    const data = parseWeather(j);
+    wx = data ? { at: Date.now(), key, data } : { at: Date.now(), key, data: wx?.key === key ? wx.data : null, failed: true };
+    paint();
+  });
+}
+$('btn-heat').onclick = () => { try { localStorage.setItem(HEATKEY, '1'); } catch {} paint(); };
 function forget(){ try { localStorage.removeItem(KEY); } catch {} det.parked = null; stopGuide(); paint(); }
 
 /* ---------- painting ---------- */
@@ -415,6 +452,7 @@ function paint(){
   const p = load();
   paintGuide(p);
   paintNote(p);
+  paintHeat(p);
   const a = $('answer');
   if (!p){
     a.classList.add('none');

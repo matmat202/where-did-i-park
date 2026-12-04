@@ -8,6 +8,7 @@ import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sam
 import { LANDMARKS } from './landmarks.js';
 import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, LOT_RULES } from './zone.js';
 import { MARKERS, LOTS } from './zones.js';
+import { riseFraction, cabinEstimate, heatLine, coarse, weatherURL, parseWeather, RISE_F, DEVICE_C, CLEAR_CLOUD } from './heat.js';
 
 const ORIGIN = { lat: 37.4275, lon: -122.1697 };   // Stanford-ish
 let T0 = 1_700_000_000_000;
@@ -1152,6 +1153,55 @@ console.log('\n16. the two boundaries section 15 straddled but never stood on (2
   check('... and one fix earlier, a second short of it, it is still there',
     justShort && justShort.unconfirmed !== null,
     justShort ? String(justShort.fixes.at(-1).t - justShort.movingSinceMs) : 'n/a');
+}
+
+
+// ---- cabin heat (heat.js): the paper's constants, then the edges of every comparison ----
+{
+  const near = (a, b, e = 1e-9) => Math.abs(a - b) < e;
+  check('heat: the 60-min rise is McLaren 2005\'s 41 °F (28–49)', RISE_F.mid === 41 && RISE_F.lo === 28 && RISE_F.hi === 49);
+  check('heat: 80% of the 60-min rise by 30 min, as the paper reports', near(riseFraction(30), 0.8), String(riseFraction(30)));
+  check('heat: all of it at 60 min', near(riseFraction(60), 1));
+  check('heat: flat after 60 min (unmeasured), not still climbing', riseFraction(61) === riseFraction(60) && riseFraction(600) === riseFraction(60));
+  check('heat: still climbing at 59 min', riseFraction(59) < riseFraction(60));
+  check('heat: zero at 0 min and for a clock that ran backwards', riseFraction(0) === 0 && riseFraction(-5) === 0 && riseFraction(NaN) === 0);
+  const sun = { tempC: 20, cloud: 0, isDay: true };
+  const e60 = cabinEstimate(sun, 60);
+  check('heat: 20 °C + 41 °F of rise = 42.8 °C at 60 min', near(e60.mid, 20 + 41 * 5 / 9) && e60.sky === 'sun', String(e60.mid));
+  check('heat: the rise does not depend on ambient (paper)', near(cabinEstimate({ ...sun, tempC: 30 }, 25).mid - 30, cabinEstimate(sun, 25).mid - 20));
+  check('heat: lo < mid < hi', e60.lo < e60.mid && e60.mid < e60.hi);
+  check(`heat: cloud exactly ${CLEAR_CLOUD}% still counts as clear`, cabinEstimate({ ...sun, cloud: CLEAR_CLOUD }, 30).sky === 'sun');
+  check(`heat: cloud ${CLEAR_CLOUD + 1}% gives no number`, cabinEstimate({ ...sun, cloud: CLEAR_CLOUD + 1 }, 30).sky === 'cloud' && cabinEstimate({ ...sun, cloud: CLEAR_CLOUD + 1 }, 30).mid === undefined);
+  check('heat: night gives no number even under a clear sky', cabinEstimate({ ...sun, isDay: false }, 30).sky === 'night');
+  check('heat: a missing cloud value is not read as clear', cabinEstimate({ ...sun, cloud: undefined }, 30).sky === 'cloud');
+  // The warning edges: hi exactly at 45 warns "could", mid exactly at 45 warns "past".
+  const atHi = DEVICE_C - 49 * 5 / 9, atMid = DEVICE_C - 41 * 5 / 9;
+  const L = t => heatLine(cabinEstimate({ ...sun, tempC: t }, 60));
+  check('heat: hi exactly 45 °C says it COULD pass the limit', /Could pass/.test(L(atHi)), L(atHi));
+  check('heat: hi just under 45 °C says nothing about devices', !/storage limit/.test(L(atHi - 0.01)), L(atHi - 0.01));
+  check('heat: mid exactly 45 °C says it is PAST the limit', /Past a phone/.test(L(atMid)), L(atMid));
+  check('heat: mid just under 45 °C is only "could"', /Could pass/.test(L(atMid - 0.01)), L(atMid - 0.01));
+  check('heat: the sunny line shows both units and the range', /~43 °C \/ 109 °F \(36–47 °C\), outside 20 °C \/ 68 °F/.test(L(20)), L(20));
+  check('heat: every line with a number says never a person or pet', /Never leave a person or pet/.test(L(20)) && /Never leave/.test(L(-10)));
+  check('heat: the cloudy line names the cover and gives no cabin number', /Cloudy now \(80% cover/.test(heatLine(cabinEstimate({ ...sun, cloud: 80 }, 30))) && !/cabin is/.test(heatLine(cabinEstimate({ ...sun, cloud: 80 }, 30))));
+  // Privacy: what leaves the phone is the 0.1° cell, never the spot.
+  const spot = { lat: 37.42749, lon: -122.16971 };
+  const u = weatherURL(spot);
+  check('heat: the URL carries the 0.1° cell', u.includes('latitude=37.4&') && u.includes('longitude=-122.2&'), u);
+  check('heat: the URL carries no digit of the spot past the first decimal', !/37\.42|122\.16|122\.17/.test(u), u);
+  check('heat: coarse rounds, not truncates', coarse({ lat: 37.46, lon: -122.14 }).lat === 37.5 && coarse({ lat: 37.46, lon: -122.14 }).lon === -122.1);
+  // Open-Meteo shape as fetched 2026-12-04 (current: {temperature_2m, cloud_cover, is_day}).
+  const live = { current: { time: '2026-12-04T15:00', interval: 900, temperature_2m: 13.4, cloud_cover: 10, is_day: 1 } };
+  const w = parseWeather(live);
+  check('heat: parses the real Open-Meteo shape', w && w.tempC === 13.4 && w.cloud === 10 && w.isDay === true);
+  check('heat: is_day 0 parses as night, not as missing', parseWeather({ current: { ...live.current, is_day: 0 } })?.isDay === false);
+  check('heat: a missing field is null, not a made-up 0', parseWeather({ current: { temperature_2m: 13.4, is_day: 1 } }) === null && parseWeather(null) === null && parseWeather({}) === null);
+  // Page wiring: opt-in button, footer disclosure, imports the module.
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  check('heat: the page has the opt-in button and the output line', /id="btn-heat"/.test(page) && /id="heat"/.test(page));
+  check('heat: the footer discloses the Open-Meteo request', /exception, and only after you tap it/.test(page) && /open-meteo\.com/.test(page));
+  check('heat: nothing fetches before the opt-in flag', /if \(!car \|\| !ok\)\{ out\.hidden = true; return; \}\n  const c = coarse/.test(page));
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
