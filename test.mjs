@@ -4,7 +4,7 @@
  * Each trace is a scripted walk/drive. The point is the negative cases: a detector
  * that fires on a red light is worse than useless, because you would trust it.
  */
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, DEFAULTS } from './detector.js';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, DEFAULTS } from './detector.js';
 import { LANDMARKS } from './landmarks.js';
 import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, LOT_RULES } from './zone.js';
 import { MARKERS, LOTS } from './zones.js';
@@ -310,6 +310,20 @@ console.log('\n11. input guards, geometry and device speed (bin/mutate survivors
   check('apple destination is the spot', a.searchParams.get('destination') === '37.427500,-122.169700');
   check('no origin is sent, the phone supplies it', !g.searchParams.has('origin') && !a.searchParams.has('source'));
   check('southern/western signs survive', new URL(walkLink({ lat: -33.8, lon: -70.1 }, false)).searchParams.get('destination') === '-33.800000,-70.100000');
+}
+
+// Share spot: goes to someone else's phone, so a universal pin, and the note rides along.
+{
+  const s = shareSpot({ lat: 37.4275, lon: -122.1697, mode: 'car', note: 'Level 3, row C' }, '50 m E of Main Quad');
+  const u = new URL(s.url);
+  check('share link is the universal search pin', u.origin + u.pathname === 'https://www.google.com/maps/search/' && u.searchParams.get('api') === '1');
+  check('share pin is the spot', u.searchParams.get('query') === '37.427500,-122.169700');
+  check('share text names the place and the note', s.text === 'My car is parked here: 50 m E of Main Quad · Level 3, row C', s.text);
+  check('share plain text carries text then link', s.plain === s.text + '\n' + s.url);
+  check('share says bike for a bike', shareSpot({ lat: 1, lon: 2, mode: 'bike' }, 'at Y2E2').text === 'My bike is parked here: at Y2E2');
+  check('share off campus without a note still reads', shareSpot({ lat: -33.8, lon: -70.1, mode: 'car' }, null).text === 'My car is parked here.');
+  check('share note alone when no landmark', shareSpot({ lat: 1, lon: 2, note: 'P2' }, null).text === 'My car is parked here: P2');
+  check('share keeps southern/western signs', new URL(shareSpot({ lat: -33.8, lon: -70.1 }, null).url).searchParams.get('query') === '-33.800000,-70.100000');
 }
 
 // Manual mark: keep the best fix over a short window, not the first coarse one.

@@ -76,7 +76,8 @@ h1 em{font-style:normal;color:var(--accent)}
 .pending button{margin-top:8px}
 .sincewhen{color:var(--muted);font-size:12.5px;margin-top:7px;font-variant-numeric:tabular-nums}
 .answer .guide{padding:0 18px 14px}
-.answer .guide:has(> [hidden]){display:none}
+.answer .guide{display:flex;flex-wrap:wrap;gap:8px}
+.answer .guide:not(:has(> :not([hidden]))){display:none}
 .spotnote{display:flex;align-items:center;gap:10px;padding:0 18px 14px}
 .spotnote[hidden]{display:none}
 .spotnote label{font-family:var(--f-sign);text-transform:uppercase;letter-spacing:.06em;font-size:12px;color:var(--ink-2)}
@@ -208,7 +209,8 @@ a{color:var(--link)}
     <div class="pending" id="pending" role="status" hidden><span id="pending-msg"></span><br>
       <button class="primary" id="btn-settle" type="button">Save it now</button>
       <button id="btn-dismiss" type="button" hidden>Not where I parked</button></div>
-    <div class="guide"><button class="primary" id="btn-guide" type="button" hidden>Guide me to it</button></div>
+    <div class="guide"><button class="primary" id="btn-guide" type="button" hidden>Guide me to it</button>
+      <button id="btn-share" type="button" hidden>Share spot</button></div>
     <div class="spotnote" id="spotnote" hidden><label for="note">Note</label>
       <input id="note" type="text" maxlength="80" autocomplete="off" enterkeyhint="done"
              placeholder="Level 3, row C, by the stairs"></div>
@@ -284,10 +286,10 @@ a{color:var(--link)}
 </div>
 
 <script type="module">
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, STATE } from './detector.js?v=park-v15';
-import { LANDMARKS } from './landmarks.js?v=park-v15';
-import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v15';
-import { MARKERS, LOTS } from './zones.js?v=park-v15';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v16';
+import { LANDMARKS } from './landmarks.js?v=park-v16';
+import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v16';
+import { MARKERS, LOTS } from './zones.js?v=park-v16';
 const awake = screenKeeper(navigator, document);
 // Apple Maps ships on every iPhone, iPad and Mac, so those get its walking route.
 const APPLE = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
@@ -584,6 +586,7 @@ function paintGuide(p = load()){
   const b = $('btn-guide');
   b.hidden = !p || watchId != null;
   b.textContent = guideStop ? 'Stop guiding' : 'Guide me to it';
+  $('btn-share').hidden = !p;
 }
 function startGuide(fromTap){
   if (guideStop || watchId != null || !navigator.geolocation) return;
@@ -638,6 +641,19 @@ $('btn-settle').onclick = () => {
 };
 $('btn-dismiss').onclick = () => { if (det.dismiss()) addLog('cancel', 'Unconfirmed stop dismissed'); paintPending(); };
 $('btn-guide').onclick = () => (guideStop ? stopGuide() : startGuide(true));
+/* Whoever picks up the car, or yourself on another device: the phone's own share sheet
+   where there is one, else the clipboard. load() at tap time, so a just-typed note goes. */
+$('btn-share').onclick = async () => {
+  const p = load();
+  if (!p) return;
+  const s = shareSpot(p, placeLabel(p, LANDMARKS));
+  if (navigator.share) {
+    try { await navigator.share({ title: s.title, text: s.text, url: s.url }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(s.plain); banner('Spot copied — paste it into a message.'); }
+  catch { banner('Could not copy here. The spot: ' + s.plain); }
+};
 
 let marking = false;
 $('btn-mark').onclick = () => {

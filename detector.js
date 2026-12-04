@@ -107,6 +107,20 @@ export function walkLink(p, apple) {
 }
 
 /**
+ * What "Share spot" sends: the place, the note ("Level 3, row C") and a pin. It goes to
+ * someone else, on whatever phone they have, who may be driving to the car rather than
+ * walking back, so the link is Google's universal search pin, not this device's walking
+ * route. Only the person tapping Share sends it, and only to whom they choose.
+ */
+export function shareSpot(p, place) {
+  const ll = (+p.lat).toFixed(6) + ',' + (+p.lon).toFixed(6);
+  const where = [place, p.note].filter(Boolean).join(' · ');
+  const text = (p.mode === 'bike' ? 'My bike' : 'My car') + ' is parked here' + (where ? ': ' + where : '.');
+  const url = 'https://www.google.com/maps/search/?api=1&query=' + ll;
+  return { title: 'Where I parked', text, url, plain: text + '\n' + url };
+}
+
+/**
  * Close enough that the distance is noise: "6 m away, NE" with a spinning arrow sends you
  * in circles when both fixes are good to +-10 m. The circle is the two fixes' accuracies
  * combined (hypot), floored at `minM` and capped at `maxM` so a coarse Wi-Fi fix cannot
