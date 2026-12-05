@@ -17,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v18';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v19';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -41,7 +41,11 @@ export const RULES = {
   visitorLate: { label: 'visitor', days: WEEKDAYS, from: 6, to: 18, holidays: true },
   evening: { label: "'C'", days: EVERY, from: 16, to: 26 },   // 26 = 2 am the next day
   always: { label: 'resident', days: EVERY, from: 0, to: 24 },
-  hospital: { label: 'hospital pay garage', days: EVERY, from: 0, to: 24, paid: true },
+  hospital: { label: 'hospital pay parking', days: EVERY, from: 0, to: 24, paid: true },
+  // Pasteur Staff Garage (500P): gated, opened only by a Stanford Health Care staff permit
+  // bought in the Stanford Medicine Parking app, $16 a day (Stanford Medicine Transportation,
+  // 500P staff parking sheet, version 8/4/2026). Its campus-map marker is 'V'.
+  hospitalStaff: { label: 'hospital staff permit', days: EVERY, from: 0, to: 24 },
 };
 const GROUP = { A: 'permit', C: 'permit', O: 'oval', V: 'visitor' };
 /**
@@ -55,8 +59,22 @@ const GROUP = { A: 'permit', C: 'permit', O: 'oval', V: 'visitor' };
  * garage.html, read 2026-12-03). Until park-v18 its campus-map 'V' made it "not enforced"
  * after 4 pm and on weekends, and Lots near me sent people to it as free.
  */
-export const LOT_RULES = { 'LKSC Parking Lot': { V: 'visitorLate' }, 'Pasteur Visitor Garage A': { V: 'hospital' } };
+export const LOT_RULES = {
+  'LKSC Parking Lot': { V: 'visitorLate' }, 'Pasteur Visitor Garage A': { V: 'hospital' },
+  'Blake Surface Lot': { V: 'hospital' }, 'Pasteur Staff Garage': { V: 'hospitalStaff' },
+};
 const groupOf = (t, lot) => LOT_RULES[lot]?.[t] || GROUP[t];
+/**
+ * Names for lots OSM leaves unnamed, so LOT_RULES can key them: a point inside the outline.
+ * Blake Surface Lot, "900 Blake Wilbur Drive... Available 7 days a week, 24 hours a day",
+ * $3 the first hour, $18 a day, cards only (stanfordhealthcare.org/.../locations-and-parking/
+ * blake-wilbur-building.html, read 2026-12-05), is the surface lot between the Blake Wilbur
+ * Building and Pasteur Dr (OSM way 325113347); the page's map pin for 900 Blake Wilbur Dr
+ * is 50 m south of the lot, on the building. Until park-v19 Lots near me called it a free
+ * visitor lot on evenings and weekends.
+ */
+export const NAMED_AT = [{ name: 'Blake Surface Lot', lat: 37.4361, lon: -122.1774 }];
+export const lotName = (name, rings) => name || NAMED_AT.find(n => rings.some(r => inRing(n.lat, n.lon, r)))?.name || '';
 
 /** Shared resident/commuter lots with their own hours, as circles around the buildings. */
 export const SHARED = [
@@ -86,7 +104,7 @@ export function zoneAt(p, { markers, lots, shared = SHARED }, { nearM = 40 } = {
   const sh = shared.find(s => haversine(s, p) <= s.r);
   if (sh) return { types: '', lot: sh.name, shared: sh };
   const lot = lots.find(([, , rings]) => rings.some(r => inRing(p.lat, p.lon, r)));
-  if (lot) return { types: lot[0], lot: lot[1] };
+  if (lot) return { types: lot[0], lot: lotName(lot[1], lot[2]) };
   const near = new Set(markers.filter(m => haversine({ lat: m[0], lon: m[1] }, p) <= nearM).map(m => m[2]));
   return near.size ? { types: [...near].sort().join(''), lot: '' } : null;
 }
@@ -196,7 +214,8 @@ export function freeLots(p, { lots, shared = SHARED }, date = new Date(), { maxM
   const rows = Object.assign([], { nearby: 0 });
   if (!p || !Number.isFinite(+p.lat) || !Number.isFinite(+p.lon)) return rows;
   const now = stanfordClock(date);
-  for (const [types, name, rings] of lots) {
+  for (const [types, mapped, rings] of lots) {
+    const name = lotName(mapped, rings);
     const [lat, lon] = centroid(rings[0]);
     if (shared.some(s => haversine(s, { lat, lon }) <= s.r)) continue;
     const m = haversine(p, { lat, lon });

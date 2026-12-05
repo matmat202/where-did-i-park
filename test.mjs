@@ -6,7 +6,7 @@
  */
 import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, DEFAULTS } from './detector.js';
 import { LANDMARKS } from './landmarks.js';
-import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, LOT_RULES } from './zone.js';
+import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, LOT_RULES, NAMED_AT, lotName } from './zone.js';
 import { MARKERS, LOTS } from './zones.js';
 import { riseFraction, cabinEstimate, heatLine, coarse, weatherURL, parseWeather, RISE_F, DEVICE_C, CLEAR_CLOUD } from './heat.js';
 
@@ -727,8 +727,11 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   // Beckman/Li Ka Shing (L-15): visitor enforced 6 am - 6 pm, not the default 8 - 4. Only that
   // lot. Pasteur Visitor Garage A, 300 m away, is Stanford Health Care's pay garage instead.
   const ctr = name => { const l = LOTS.find(x => x[1] === name); return l && l[2][0].reduce((a, p, i, r) => ({ lat: a.lat + p[0] / r.length, lon: a.lon + p[1] / r.length }), { lat: 0, lon: 0 }); };
-  check('LOT_RULES: every overridden lot exists in zones.js with that type',
-    Object.entries(LOT_RULES).every(([n, o]) => LOTS.some(l => l[1] === n && Object.keys(o).every(t => l[0].includes(t)))));
+  check('LOT_RULES: every overridden lot exists in zones.js (or NAMED_AT) with that type',
+    Object.entries(LOT_RULES).every(([n, o]) => LOTS.some(l => lotName(l[1], l[2]) === n && Object.keys(o).every(t => l[0].includes(t)))));
+  check('NAMED_AT: each point names exactly one lot, and only an unnamed one',
+    NAMED_AT.every(n => LOTS.filter(l => lotName(l[1], l[2]) === n.name).length === 1 && !LOTS.some(l => l[1] === n.name)));
+  const ctr2 = l => l[2][0].reduce((a, p, i, r) => ({ lat: a.lat + p[0] / r.length, lon: a.lon + p[1] / r.length }), { lat: 0, lon: 0 });
   const lksc = ctr('LKSC Parking Lot'), pasteur = ctr('Pasteur Visitor Garage A');
   const MON_7PM = at('2026-10-27T02:00:00Z');
   check('LKSC lot: visitor enforced until 6 pm at 5 pm Monday', zoneLine(zoneAt(lksc, real), MON_5PM) === 'visitor · enforced until 6 pm',
@@ -739,11 +742,11 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   // Pasteur Visitor Garage: "Available 7 days a week, 24 hours a day", 2 h free then up to $18,
   // no free hours (Stanford Health Care, read 2026-12-03). Never "not enforced", never in Lots near me.
   const THX = at('2026-11-26T18:00:00Z');   // Thanksgiving 10 am; THX is declared further down
-  check('Pasteur visitor garage is paid at all hours, Monday 5 pm', zoneLine(zoneAt(pasteur, real), MON_5PM) === 'hospital pay garage · paid at all hours',
+  check('Pasteur visitor garage is paid at all hours, Monday 5 pm', zoneLine(zoneAt(pasteur, real), MON_5PM) === 'hospital pay parking · paid at all hours',
     zoneLine(zoneAt(pasteur, real), MON_5PM));
   check('Pasteur visitor garage is paid on a Saturday and on Thanksgiving',
-    zoneLine(zoneAt(pasteur, real), SAT_NOON) === 'hospital pay garage · paid at all hours'
-    && zoneLine(zoneAt(pasteur, real), THX) === 'hospital pay garage · paid at all hours');
+    zoneLine(zoneAt(pasteur, real), SAT_NOON) === 'hospital pay parking · paid at all hours'
+    && zoneLine(zoneAt(pasteur, real), THX) === 'hospital pay parking · paid at all hours');
   check('Pasteur visitor garage offers no move-by alarm (nothing starts; it is always paid)', moveBy(zoneAt(pasteur, real), SAT_NOON) === null);
   const lk5 = freeLots(lksc, real, MON_5PM, { maxM: 400, limit: Infinity }).map(r => r.lot);
   check('freeLots at 5 pm Monday: neither LKSC nor Pasteur, but not empty', !lk5.includes('LKSC Parking Lot') && !lk5.includes('Pasteur Visitor Garage A') && lk5.length > 0, lk5.join(', '));
@@ -752,6 +755,30 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
     check(`freeLots ${name} beside the hospital: never Pasteur Visitor Garage`, !fr.includes('Pasteur Visitor Garage A') && fr.length > 0, fr.join(', '));
   }
   check('freeNext never names Pasteur Visitor Garage', !(freeNext(pasteur, real, MON_10AM, { limit: Infinity })?.rows || []).some(r => r.lot === 'Pasteur Visitor Garage A'));
+  // Blake Surface Lot (OSM way 325113347, unnamed there): SHC pay lot, "7 days a week, 24 hours
+  // a day", $3 the first hour (read 2026-12-05). Pasteur Staff Garage: gated, SHC staff app
+  // permit only ($16/day, SMT sheet 8/4/2026). Both were "free" at Saturday noon until park-v19.
+  const blakeLot = LOTS.find(l => !l[1] && l[2][0].some(([a, o]) => Math.abs(a - 37.43643) < 1e-5 && Math.abs(o + 122.17731) < 1e-5));
+  const blake = blakeLot && ctr2(blakeLot), staff = ctr('Pasteur Staff Garage');
+  check('Blake Surface Lot: the unnamed lot north of Blake Wilbur is named and found', !!blake && zoneAt(blake, real)?.lot === 'Blake Surface Lot',
+    JSON.stringify(blake && zoneAt(blake, real)));
+  check('Blake Surface Lot is paid at all hours, Saturday noon and Monday 5 pm',
+    zoneLine(zoneAt(blake, real), SAT_NOON) === 'hospital pay parking · paid at all hours'
+    && zoneLine(zoneAt(blake, real), MON_5PM) === 'hospital pay parking · paid at all hours', zoneLine(zoneAt(blake, real), SAT_NOON));
+  check('Pasteur Staff Garage: staff permit, enforced 24/7 (Saturday noon, Thanksgiving)',
+    zoneLine(zoneAt(staff, real), SAT_NOON) === 'hospital staff permit · enforced 24/7'
+    && zoneLine(zoneAt(staff, real), THX) === 'hospital staff permit · enforced 24/7', zoneLine(zoneAt(staff, real), SAT_NOON));
+  check('Blake lot and staff garage offer no move-by alarm', moveBy(zoneAt(blake, real), SAT_NOON) === null && moveBy(zoneAt(staff, real), SAT_NOON) === null);
+  const hosp = { lat: 37.4334, lon: -122.1756 };
+  for (const [name, when] of [['Saturday noon', SAT_NOON], ['Monday 5 pm', MON_5PM], ['Thanksgiving', THX]]) {
+    const fr = freeLots(hosp, real, when, { maxM: 600, limit: Infinity });
+    const bad = fr.filter(r => r.lot === 'Blake Surface Lot' || r.lot === 'Pasteur Staff Garage');
+    const nearBlake = fr.filter(r => blake && Math.abs(r.lat - blake.lat) < 1e-6 && Math.abs(r.lon - blake.lon) < 1e-6);
+    check(`freeLots ${name} at the hospital: neither the Blake lot nor the staff garage, but not empty`,
+      !bad.length && !nearBlake.length && fr.length > 0, fr.map(r => r.lot || r.m).join(', '));
+  }
+  check('freeNext from the hospital never names the Blake lot or the staff garage',
+    !(freeNext(hosp, real, MON_10AM, { limit: Infinity })?.rows || []).some(r => r.lot === 'Blake Surface Lot' || r.lot === 'Pasteur Staff Garage'));
   check('ruleNow: a 24/7 permit rule still says enforced, a pay garage says paid',
     ruleNow(RULES.always, stanfordClock(SAT_NOON)).text === 'enforced 24/7' && ruleNow(RULES.hospital, stanfordClock(SAT_NOON)).text === 'paid at all hours');
   check('freeNext: the LKSC lot alone frees at 6 pm', freeNext(lksc, { lots: LOTS.filter(l => l[1] === 'LKSC Parking Lot') }, MON_5PM)?.label === '6 pm today');
