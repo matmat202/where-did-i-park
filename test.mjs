@@ -6,7 +6,7 @@
  */
 import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, DEFAULTS } from './detector.js';
 import { LANDMARKS } from './landmarks.js';
-import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, LOT_RULES, NAMED_AT, lotName } from './zone.js';
+import { zoneAt, zoneLine, ruleNow, stanfordClock, RULES, SHARED, hoursFree, freeLots, freeNext, holidayNote, HOLIDAYS, moveBy, moveByICS, stayLimit, STAY_H, TOW_H, LOT_RULES, NAMED_AT, lotName } from './zone.js';
 import { MARKERS, LOTS } from './zones.js';
 import { riseFraction, cabinEstimate, heatLine, coarse, weatherURL, parseWeather, RISE_F, DEVICE_C, CLEAR_CLOUD } from './heat.js';
 
@@ -686,6 +686,49 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
     && ics.includes('TRIGGER:-PT30M') && ics.startsWith('BEGIN:VCALENDAR\r\n') && ics.endsWith('END:VCALENDAR\r\n')
     && !/[^\r]\n/.test(ics));
   check('moveByICS: commas in the summary are escaped', moveByICS({ ...mbC, kind: 'A, C permit' }, { lat: 1, lon: 2 }).includes('A\\, C permit'));
+
+  // stayLimit: the 24 h commuter/visitor limit (Code 3.8) and the 72 h commuter tow rule.
+  // FRI_6PM is Fri 10-30 PDT; DST ends Sun 11-01, so 72 real hours land at Mon 5 pm PST.
+  const C = { types: 'C', lot: '' }, hr = h => new Date(+FRI_6PM + h * 36e5);
+  check('stayLimit: the constants are Stanford\'s 24 h and 72 h', STAY_H === 24 && TOW_H === 72);
+  const fri = stayLimit(C, +FRI_6PM, FRI_6PM);
+  check('stayLimit: Fri 6 pm in a C lot -> move by tomorrow 6 pm, not Monday',
+    fri?.text === '24 h limit in commuter parking: move it by tomorrow 6 pm' && fri.ymd === '2026-10-31' && fri.hour === 18 && fri.min === 0 && !fri.over,
+    JSON.stringify(fri));
+  check('stayLimit: Sun 9 pm in a C lot -> null (Mon 6 am comes first; moveBy says so)', stayLimit(C, +SUN_9PM, SUN_9PM) === null);
+  check('stayLimit: parked while enforced (Mon 10 am, C) -> null', stayLimit(C, +MON_10AM, MON_10AM) === null);
+  const sun = stayLimit(C, +FRI_6PM, hr(42));
+  check('stayLimit: 42 h on -> over since yesterday, towable from tomorrow 5 pm (DST)',
+    sun?.over && sun.text === 'over the 24 h commuter limit since yesterday 6 pm; towable from tomorrow 5 pm', JSON.stringify(sun));
+  check('stayLimit: over shows even while enforced (Mon 10 am, parked Fri 6 pm)',
+    stayLimit(C, +FRI_6PM, new Date('2026-11-02T18:00:00Z'))?.over === true);
+  check('stayLimit: exactly 24 h is over, a minute less is not',
+    stayLimit(C, +FRI_6PM, hr(24))?.over === true && stayLimit(C, +FRI_6PM, hr(24 - 1 / 60))?.over === false);
+  const tow = stayLimit(C, +FRI_6PM, hr(72));
+  check('stayLimit: 72 h in a commuter lot -> towable', tow?.towable === true && tow.text === 'here over 72 h: the police may tow it', JSON.stringify(tow));
+  check('stayLimit: a minute short of 72 h is not yet towable', stayLimit(C, +FRI_6PM, hr(72 - 1 / 60))?.towable === false);
+  const vis = stayLimit({ types: 'V', lot: '' }, +FRI_6PM, hr(80));
+  check('stayLimit: a visitor-only spot never says tow (the 72 h rule is for commuter lots)',
+    vis?.over && !vis.towable && vis.text === 'over the 24 h visitor limit since Sat 6 pm', JSON.stringify(vis));
+  check('stayLimit: a garage with both kinds names both',
+    stayLimit({ types: 'ACV', lot: 'G' }, +FRI_6PM, FRI_6PM)?.text.startsWith('24 h limit in commuter and visitor parking'));
+  check('stayLimit: hospital, staff and shared lots, no zone, no time -> null',
+    stayLimit({ types: 'V', lot: 'Pasteur Visitor Garage A' }, +FRI_6PM, hr(30)) === null
+    && stayLimit({ types: 'V', lot: 'Pasteur Staff Garage' }, +FRI_6PM, hr(30)) === null
+    && stayLimit(shz, +FRI_6PM, hr(30)) === null && stayLimit(null, +FRI_6PM) === null
+    && stayLimit(C, NaN, FRI_6PM) === null && stayLimit({ types: 'T', lot: '' }, +FRI_6PM, hr(30)) === null);
+  const odd = stayLimit(C, +FRI_6PM + 5 * 6e4, FRI_6PM);
+  check('stayLimit: minutes carry (parked 6:05 pm -> 6:05 pm, min 5)', odd?.label === 'tomorrow 6:05 pm' && odd.min === 5, JSON.stringify(odd));
+  // The limit must come strictly before the next start: Sun 6 am + 24 h IS Mon 6 am.
+  const SUN_6AM = new Date('2026-10-25T13:00:00Z');
+  check('stayLimit: a limit landing on the next start -> null; a minute earlier park -> shown',
+    stayLimit(C, +SUN_6AM, SUN_6AM) === null && stayLimit(C, +SUN_6AM - 6e4, SUN_6AM)?.label === 'tomorrow 5:59 am');
+  check('stayLimit: Wed 6 pm before Thanksgiving -> Thu 6 pm (the holiday weekend is not free)',
+    stayLimit(C, Date.parse('2026-11-26T02:00:00Z'), new Date('2026-11-26T02:00:00Z'))?.label === 'tomorrow 6 pm');
+  const sics = moveByICS(fri, { lat: 37.42, lon: -122.165 }, FRI_6PM), sics5 = moveByICS(odd, { lat: 37.42, lon: -122.165 }, FRI_6PM);
+  check('moveByICS: a stay limit gets its own summary and its minute',
+    sics.includes('\r\nSUMMARY:Move the car: 24 h limit in commuter parking\r\n') && sics5.includes('DTSTART;TZID=America/Los_Angeles:20261031T180500\r\n')
+    && sics5.includes('\r\nDURATION:PT15M\r\n'), sics5.split('\r\n').filter(l => /^(SUMMARY|DTSTART|DURATION)/.test(l)).join(' | '));
   // Coordinate precision is five decimals (~1 m) in all three places the spot appears. Exact
   // strings on purpose: a regex like /GEO:37\.4/ passes at any precision, so it would not notice
   // toFixed(5) becoming toFixed(6) — a mutant that survived here until 2026-11-24. The sixth

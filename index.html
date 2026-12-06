@@ -90,6 +90,7 @@ h1 em{font-style:normal;color:var(--accent)}
 .spotnote input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .answer .strip{background:var(--sunk);border-top:1px solid var(--line);padding:9px 18px;
   font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 16px}
+.answer .strip .over{color:var(--ink);font-weight:600}
 .answer.none .dist{color:var(--muted);font-size:clamp(19px,4.6vw,24px);font-family:var(--f-body);
   font-weight:500;letter-spacing:0}
 
@@ -244,7 +245,8 @@ a{color:var(--link)}
     <ul class="free" id="free" hidden></ul>
     <p class="free-note">Mapped lots where no permit or payment is needed at this hour, from
        Stanford's default enforcement times and university holidays. A posted sign wins, and
-       event days (Frost, the stadium) are not known here.</p>
+       event days (Frost, the stadium) are not known here. Free or not, no car may stay in
+       commuter or visitor parking more than 24 hours.</p>
   </section>
 
   <section class="panel" style="margin-top:16px">
@@ -295,11 +297,11 @@ a{color:var(--link)}
 </div>
 
 <script type="module">
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v19';
-import { LANDMARKS } from './landmarks.js?v=park-v19';
-import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext } from './zone.js?v=park-v19';
-import { MARKERS, LOTS } from './zones.js?v=park-v19';
-import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v19';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v20';
+import { LANDMARKS } from './landmarks.js?v=park-v20';
+import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext, stayLimit } from './zone.js?v=park-v20';
+import { MARKERS, LOTS } from './zones.js?v=park-v20';
+import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v20';
 const awake = screenKeeper(navigator, document);
 // Apple Maps ships on every iPhone, iPad and Mac, so those get its walking route.
 const APPLE = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
@@ -499,10 +501,15 @@ function paint(){
   const zone = zoneAt(p, { markers: MARKERS, lots: LOTS });
   // A car left where enforcement starts within 18 h gets a calendar alarm (measured
   // 2026-10-29: a third of 8 h stays and half of 12 h stays in a free lot run into it).
-  const mb = p.mode === 'bike' ? null : moveBy(zone);   // permits are for cars
+  // Stanford's 24 h limit in commuter/visitor parking outlasts any free window: a Friday
+  // 6 pm park reads "not enforced until Mon 6 am" but must move by Saturday 6 pm. stayLimit()
+  // is non-null only when that deadline comes first, so it replaces moveBy()'s reminder.
+  const sl = p.mode === 'bike' ? null : stayLimit(zone, p.atMs);
+  const mb = sl ? (sl.over ? null : sl) : p.mode === 'bike' ? null : moveBy(zone);   // permits are for cars
   const bits = [
     placeLabel(p, LANDMARKS),
     zoneLine(zone),
+    sl ? sl.text : null,
     `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`,
     p.accuracy != null ? `±${Math.round(p.accuracy)} m fix` : null,
     p.walkedAwayM != null ? `confirmed after ${p.walkedAwayM} m on foot`
@@ -513,12 +520,13 @@ function paint(){
   ].filter(Boolean);
   // paint() runs every 30 s; rebuilding an unchanged strip removed the walk link from
   // under keyboard/VoiceOver focus and dropped it to <body> (probe, 2026-10-26).
-  const href = walkLink(p, APPLE), stripKey = bits.join('\n') + '\n' + href + '\n' + (mb ? mb.ymd + mb.hour : '');
+  const href = walkLink(p, APPLE), stripKey = bits.join('\n') + '\n' + href + '\n' + (mb ? mb.ymd + mb.hour + ':' + (mb.min || 0) : '');
   const strip = $('strip');
   if (strip.dataset.key === stripKey) return;
   const hadFocus = strip.contains(document.activeElement), hadRem = document.activeElement?.id === 'moveby';
   const frag = document.createDocumentFragment();
-  bits.forEach(t => frag.append(Object.assign(document.createElement('span'), {textContent:t})));
+  bits.forEach(t => frag.append(Object.assign(document.createElement('span'),
+    {textContent:t, id: sl && t === sl.text ? 'staylimit' : '', className: sl?.over && t === sl.text ? 'over' : ''})));
   const link = document.createElement('a');
   link.href = href;
   link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'walk there in maps';

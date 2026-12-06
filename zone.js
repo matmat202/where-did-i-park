@@ -17,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v19';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v20';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -287,6 +287,57 @@ export function moveBy(zone, date = new Date(), { within = 18 } = {}) {
   return { ymd, hour: best.rule.from, hours: best.hours, kind: best.kind, label: `${when} ${clockLabel(best.rule.from)}` };
 }
 
+/**
+ * Stanford's storage limits, which no enforcement window lifts: "Vehicles may not remain in
+ * commuter or visitor parking areas for more than 24 hours" (Traffic and Parking Code 3.8,
+ * quoted in transportation.stanford.edu's winter-closure notice), and "The police may tow
+ * any vehicle ... stored in a commuter lot for more than 72 hours" (Parking Enforcement,
+ * Abandoned vehicles). Both read 2026-12-06. Until park-v20 a car left in a C lot on
+ * Friday at 6 pm read "not enforced until Mon 6 am" and moveBy() stayed silent, which
+ * reads as "fine until Monday": 60 hours, over twice the limit.
+ */
+export const STAY_H = 24, TOW_H = 72;
+const STAY_RULES = new Set(['permit', 'oval', 'visitor', 'visitorLate']);   // commuter + visitor
+
+/**
+ * The 24 h limit for a car parked at `zone` since `parkedMs`, when it is the deadline that
+ * matters -> { ymd, hour, min, kind, label, over, towable, text }; null otherwise. It
+ * matters once the stay is over 24 h, or while nothing at the spot is enforced and the next
+ * enforcement start falls after the limit: an ordinary weekday-evening park is moved by
+ * the 6 am start first, and moveBy() already says so. Hospital, resident and shared lots
+ * have their own rules and get null, as does a missing zone or park time.
+ * ymd/hour/min are the Stanford wall-clock deadline, the shape moveByICS() takes.
+ */
+export function stayLimit(zone, parkedMs, date = new Date()) {
+  if (!zone || zone.shared || !Number.isFinite(parkedMs)) return null;
+  const gs = [...new Set([...zone.types].map(t => groupOf(t, zone.lot)))].filter(g => STAY_RULES.has(g));
+  if (!gs.length) return null;
+  const kind = gs.includes('visitor') || gs.includes('visitorLate')
+    ? (gs.length > 1 ? 'commuter and visitor' : 'visitor') : 'commuter';
+  const nowMs = +date, byMs = parkedMs + STAY_H * 36e5, towMs = parkedMs + TOW_H * 36e5;
+  const over = nowMs >= byMs;
+  if (!over) {
+    const now = stanfordClock(date);
+    const next = Math.min(...gs.map(g => hoursFree(RULES[g], now)));
+    if (nowMs + next * 36e5 <= byMs) return null;   // enforced now: next is 0
+  }
+  const when = ms => {
+    const c = stanfordClock(new Date(ms)), today = stanfordClock(date).ymd;
+    const k = Math.round((Date.parse(c.ymd) - Date.parse(today)) / 864e5);
+    const day = k === 0 ? 'today' : k === 1 ? 'tomorrow' : k === -1 ? 'yesterday' : DAY[c.day];
+    const hh = Math.floor(c.hour), mm = Math.round((c.hour - hh) * 60);
+    return { c, hh, mm, label: `${day} ${hh % 12 || 12}${mm ? ':' + pad2(mm) : ''} ${hh < 12 ? 'am' : 'pm'}` };
+  };
+  const by = when(byMs);
+  const commuter = gs.some(g => g === 'permit' || g === 'oval');   // the 72 h tow rule says "commuter lot"
+  const towable = commuter && nowMs >= towMs;
+  const text = !over ? `${STAY_H} h limit in ${kind} parking: move it by ${by.label}`
+    : towable ? `here over ${TOW_H} h: the police may tow it`
+    : `over the ${STAY_H} h ${kind} limit since ${by.label}${commuter ? `; towable from ${when(towMs).label}` : ''}`;
+  return { ymd: by.c.ymd, hour: by.hh, min: by.mm, kind: `${kind} parking`, label: by.label, over, towable, text,
+    summary: `Move the car: ${STAY_H} h limit in ${kind} parking` };
+}
+
 const pad2 = n => String(n).padStart(2, '0');
 // RFC 5545 TEXT: backslash first, then ; and , — a typed note can hold any of them.
 const icsEsc = s => String(s).replace(/[\\;,]/g, c => '\\' + c).replace(/\r?\n/g, '\\n');
@@ -299,8 +350,7 @@ const icsEsc = s => String(s).replace(/[\\;,]/g, c => '\\' + c).replace(/\r?\n/g
  */
 export function moveByICS(mb, spot, stamp = new Date()) {
   const z = stamp.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const d = mb.ymd.replace(/-/g, ''), t = `T${pad2(mb.hour)}0000`;
-  const end = `T${pad2(mb.hour)}1500`;
+  const d = mb.ymd.replace(/-/g, ''), t = `T${pad2(mb.hour)}${pad2(mb.min || 0)}00`;
   const where = `${spot.lat.toFixed(5)},${spot.lon.toFixed(5)}`;
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//where-did-i-park//move-by//EN',
     'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
@@ -311,8 +361,8 @@ export function moveByICS(mb, spot, stamp = new Date()) {
     'DTSTART:19701101T020000', 'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU', 'END:STANDARD',
     'END:VTIMEZONE',
     'BEGIN:VEVENT', `UID:${d}${t}-${where.replace(/[^0-9]/g, '')}@where-did-i-park`, `DTSTAMP:${z}`,
-    `DTSTART;TZID=America/Los_Angeles:${d}${t}`, `DTEND;TZID=America/Los_Angeles:${d}${end}`,
-    `SUMMARY:${icsEsc(`Move the car: ${mb.kind} enforced from ${clockLabel(mb.hour)}`)}`,
+    `DTSTART;TZID=America/Los_Angeles:${d}${t}`, 'DURATION:PT15M',
+    `SUMMARY:${icsEsc(mb.summary || `Move the car: ${mb.kind} enforced from ${clockLabel(mb.hour)}`)}`,
     `GEO:${spot.lat.toFixed(5)};${spot.lon.toFixed(5)}`, `LOCATION:${icsEsc(where)}`,
     `DESCRIPTION:${icsEsc((spot.note ? `${spot.note}\n` : '') + 'Default Stanford enforcement hours; a posted sign always wins.')}`,
     'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT30M',
