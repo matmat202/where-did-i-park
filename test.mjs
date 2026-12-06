@@ -849,6 +849,13 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   const f7 = freeLots(near, { lots: FL }, MON_7AM);
   check('freeLots: 7 am Monday only visitor spaces are free', f7.length === 1 && f7[0].lot === 'Garage' && f7[0].kind === 'visitor');
   check('freeLots: C lots free after 4 pm say tomorrow 6 am', freeLots(near, { lots: FL }, MON_5PM)[0].text === 'not enforced until tomorrow 6 am');
+  check('freeLots: Saturday rows are long (free 42 h > 24 h limit), Monday 5 pm rows are not',
+    fs.length > 0 && fs.every(r => r.long === true) && freeLots(near, { lots: FL }, MON_5PM).every(r => r.long === false));
+  {
+    const SUN_6AM = new Date('2026-10-25T13:00:00Z'), SUN_5AM = new Date('2026-10-25T12:00:00Z');
+    check('freeLots: free exactly 24 h is not long, 25 h is',
+      freeLots(near, { lots: FL }, SUN_6AM)[0]?.long === false && freeLots(near, { lots: FL }, SUN_5AM)[0]?.long === true);
+  }
   check('freeLots: bad coords -> []', freeLots({ lat: NaN, lon: 0 }, { lots: FL }).length === 0 && freeLots(null, { lots: FL }).length === 0);
   // A good lat with a bad lon must stop too: past the guard, NaN > maxM is false and every lot comes back at NaN metres.
   check('freeLots: a bad lon alone -> []', freeLots({ lat: near.lat, lon: NaN }, { lots: FL }, SAT_NOON).length === 0 && freeLots({ lat: near.lat, lon: 'x' }, { lots: FL }, SAT_NOON).length === 0);

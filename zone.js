@@ -17,7 +17,7 @@
  * in the shared ones, so this file does not promise them.
  * Times are Stanford's (America/Los_Angeles) whatever zone the phone is in.
  */
-import { haversine } from './detector.js?v=park-v20';   // ?v= must match sw.js VERSION: see sw.js
+import { haversine } from './detector.js?v=park-v21';   // ?v= must match sw.js VERSION: see sw.js
 
 /** Stanford university holidays (Stanford dates), and the winter closure around them. */
 export const HOLIDAYS = new Map([
@@ -203,7 +203,7 @@ const centroid = ring => ring.reduce((a, p) => [a[0] + p[0] / ring.length, a[1] 
 
 /**
  * The inverse of zoneLine: mapped lots near `p` that a car with no permit may use right now,
- * nearest first. Each row is { lat, lon, m, lot, kind, text }, where kind is the space type
+ * nearest first. Each row is { lat, lon, m, lot, kind, text, long }, where kind is the space type
  * that is free ('C permit', 'visitor', ...) and text its ruleNow line, e.g. "not enforced
  * until Mon 6 am". Where several kinds are free, the one free longest wins. Shared resident
  * lots never count (residents only, or 'C' at night), nor 20-minute-only lots, nor anything
@@ -226,10 +226,12 @@ export function freeLots(p, { lots, shared = SHARED }, date = new Date(), { maxM
       const h = hoursFree(RULES[g], now);
       if (h > 0 && (!best || h > best.h)) {
         const ts = [...types].filter(t => groupOf(t, name) === g).join('/');
-        best = { h, kind: g === 'permit' ? `${ts} permit` : RULES[g].label, text: ruleNow(RULES[g], now).text };
+        best = { h, g, kind: g === 'permit' ? `${ts} permit` : RULES[g].label, text: ruleNow(RULES[g], now).text };
       }
     }
-    if (best) rows.push({ lat, lon, m: Math.round(m), lot: name, kind: best.kind, text: best.text });
+    // long: free for longer than the 24 h limit allows (a Friday-evening row), so the page adds it.
+    if (best) rows.push({ lat, lon, m: Math.round(m), lot: name, kind: best.kind, text: best.text,
+      long: best.h > STAY_H && STAY_RULES.has(best.g) });
   }
   rows.sort((a, b) => a.m - b.m).splice(limit);
   return rows;
