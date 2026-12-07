@@ -719,6 +719,20 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
     && stayLimit(C, NaN, FRI_6PM) === null && stayLimit({ types: 'T', lot: '' }, +FRI_6PM, hr(30)) === null);
   const odd = stayLimit(C, +FRI_6PM + 5 * 6e4, FRI_6PM);
   check('stayLimit: minutes carry (parked 6:05 pm -> 6:05 pm, min 5)', odd?.label === 'tomorrow 6:05 pm' && odd.min === 5, JSON.stringify(odd));
+  // The 12-hour clock's two singular hours. `hh % 12 || 12` is 0 at BOTH noon and
+  // midnight and falls through to its default, and `hh < 12` picks am/pm on the same
+  // boundary -- so those are the only inputs that can tell the three constants on that
+  // line apart. Every other stayLimit case here lands on 5, 6 or 11 o'clock, which is why
+  // mutwatch found `< -> <=`, `|| 12 -> 13` and `< 12 -> < 13` all surviving the suite on
+  // 2026-12-06. Parking Sat 1 pm PDT gives a Sunday deadline of NOON, not 1 pm: DST ends
+  // 11-01, so 24 real hours land an hour earlier on the wall clock.
+  const SAT_1PM = new Date('2026-10-31T20:00:00Z'), SAT_MIDNIGHT = new Date('2026-10-31T07:00:00Z');
+  const noon = stayLimit(C, +SAT_1PM, SAT_1PM);
+  check('stayLimit: a noon deadline reads 12 pm — not 12 am, not 13 pm',
+    noon?.label === 'tomorrow 12 pm' && noon.hour === 12 && noon.min === 0, JSON.stringify(noon));
+  const midnight = stayLimit(C, +SAT_MIDNIGHT, SAT_MIDNIGHT);
+  check('stayLimit: a midnight deadline reads 12 am — not 0 am, not 13 am',
+    midnight?.label === 'tomorrow 12 am' && midnight.hour === 0 && midnight.min === 0, JSON.stringify(midnight));
   // The limit must come strictly before the next start: Sun 6 am + 24 h IS Mon 6 am.
   const SUN_6AM = new Date('2026-10-25T13:00:00Z');
   check('stayLimit: a limit landing on the next start -> null; a minute earlier park -> shown',
