@@ -162,6 +162,7 @@ details.how p{margin:9px 0;max-width:64ch}
 details.how code{font-family:var(--f-mono);font-size:12.5px;background:var(--sunk);
   padding:1px 4px;border-radius:2px}
 details.how b{color:var(--ink)}
+.banner #btn-undo{margin-left:10px;padding:4px 12px}
 .banner{margin-top:16px;padding:11px 14px;border-radius:var(--r);font-size:13px;
   border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--accent-soft);
   color:var(--ink)}
@@ -254,7 +255,8 @@ a{color:var(--link)}
     <ul class="log" id="log"></ul>
   </section>
 
-  <div class="banner" id="banner" hidden></div>
+  <div class="banner" id="banner" hidden><span id="banner-msg"></span>
+    <button id="btn-undo" type="button" hidden>Undo</button></div>
   <div class="sr-only" id="said" role="status"></div>
 
   <details class="how">
@@ -297,11 +299,11 @@ a{color:var(--link)}
 </div>
 
 <script type="module">
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v21';
-import { LANDMARKS } from './landmarks.js?v=park-v21';
-import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext, stayLimit } from './zone.js?v=park-v21';
-import { MARKERS, LOTS } from './zones.js?v=park-v21';
-import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v21';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v22';
+import { LANDMARKS } from './landmarks.js?v=park-v22';
+import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext, stayLimit } from './zone.js?v=park-v22';
+import { MARKERS, LOTS } from './zones.js?v=park-v22';
+import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v22';
 const awake = screenKeeper(navigator, document);
 // Apple Maps ships on every iPhone, iPad and Mac, so those get its walking route.
 const APPLE = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
@@ -312,6 +314,11 @@ const CARDINALS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW
 const cardinal = d => CARDINALS[Math.round(d / 22.5) % 16];
 
 let watchId = null, heading = null, here = null, demoTimer = null, near = null;
+/* While a sample drive replays it owns the card: save() and load() go to demo.spot, never
+   to storage. Until park-v22 the replay's fake park 3.5 km east REPLACED the real saved
+   spot and its note, found on the live site 2026-12-08: a curious tap lost your car. */
+let demo = null;   // { spot, here } — here is the real position to hand back
+let undo;          // the spot a Forget or a replacing save took away, while the banner offers it
 let settlingRestored = false;   // Save it on a stop restorePending() brought back
 let needleDeg = null;   // unwrapped, so the transition never spins the long way
 const log = [];
@@ -320,10 +327,11 @@ const det = new ParkingDetector({}, ev => {
   if (ev.type === 'state') { paintState(ev.state, ev.speed); return; }
   if (ev.type === 'park') {
     if (ev.settled && settlingRestored) ev.at.pageClosed = true;   // detector.js does not know why the stop was unconfirmed
+    const prev = load();
     save(ev.at);
     addLog('park', ev.settled ? `${ev.at.mode === 'bike' ? 'Bike' : 'Car'} stop saved by you, ${ev.at.settledAwayM} m from it`
       : `${ev.at.mode === 'bike' ? 'Bike' : 'Car'} parked — you walked ${ev.at.walkedAwayM} m away`, ev.t);
-    banner(`Recorded your ${ev.at.mode} at ${new Date(ev.at.atMs).toLocaleTimeString('en-US')}.`);
+    banner(`Recorded your ${ev.at.mode} at ${new Date(ev.at.atMs).toLocaleTimeString('en-US')}.`, prev);
   } else if (ev.type === 'candidate') {
     addLog('candidate', `Possible stop (${ev.at.mode}) — waiting to see if you walk away`, ev.t);
   } else if (ev.type === 'cancel') {
@@ -373,6 +381,7 @@ function paintPending(){
 const PKEY = 'park-finder/pending', PEND_MAX_MS = 24 * 3600_000;
 let pendSig;
 function keepPending(){
+  if (demo) return;   // a replayed stop is not one to offer back after a reload
   const c = det.candidate || det.unconfirmed, last = det.fixes[det.fixes.length - 1];
   const s = c ? JSON.stringify({ fix: {lat:c.fix.lat, lon:c.fix.lon, accuracy:c.fix.accuracy ?? null},
     atMs: c.atMs, mode: c.mode, lastMs: Math.max(c.atMs, last ? last.t : 0) }) : null;
@@ -390,8 +399,15 @@ function restorePending(now = Date.now()){
 }
 
 /* ---------- storage ---------- */
-function save(p){ try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {} paint(); }
-function load(){ try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } }
+function store(p){
+  if (demo) { demo.spot = p; return; }
+  try { p ? localStorage.setItem(KEY, JSON.stringify(p)) : localStorage.removeItem(KEY); } catch {}
+}
+function save(p){ store(p); paint(); }
+function load(){
+  if (demo) return demo.spot;
+  try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; }
+}
 /* GPS cannot say which floor of a parking structure the car is on, and no stream of fixes
    ever will; the person standing next to it can. The note belongs to one spot: a new park
    is a fresh object without one, so last week's "level 3" never labels today's car. */
@@ -408,7 +424,7 @@ $('note').oninput = e => {
   if (!p || String(p.atMs) !== e.target.dataset.spot) return;
   const v = e.target.value.trim();
   if (v) p.note = v.slice(0, 80); else delete p.note;
-  try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {}
+  store(p);
 };
 $('note').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 /* ---------- cabin heat (heat.js) ----------
@@ -438,7 +454,7 @@ function fetchWx(p, key){
   });
 }
 $('btn-heat').onclick = () => { try { localStorage.setItem(HEATKEY, '1'); } catch {} paint(); };
-function forget(){ try { localStorage.removeItem(KEY); } catch {} det.parked = null; stopGuide(); paint(); }
+function forget(){ store(null); det.parked = null; stopGuide(); paint(); }
 
 /* ---------- painting ---------- */
 function ago(ms){
@@ -517,6 +533,7 @@ function paint(){
       : p.gapMs ? `saved by you across a ${Math.round(p.gapMs / 60000)} min GPS gap`
       : p.settledAwayM != null ? 'saved by you where the drive stopped' : 'marked by hand',
     heading != null ? 'arrow follows your phone' : 'arrow is north-up',
+    demo ? 'sample drive — not saved' : null,
   ].filter(Boolean);
   // paint() runs every 30 s; rebuilding an unchanged strip removed the walk link from
   // under keyboard/VoiceOver focus and dropped it to <body> (probe, 2026-10-26).
@@ -575,7 +592,22 @@ function addLog(kind, msg, t){
 // The banner is hidden until it has something to say, and a region that leaves the
 // accessibility tree is not announced; so its text is mirrored into an always-present
 // live region, or "Spot saved" reaches a screen reader as silence (AX probe, 2026-10-26).
-function banner(text){ const b = $('banner'); b.textContent = text; b.hidden = false; $('said').textContent = text; }
+// `prev`, when given, is a spot the action just replaced or forgot: the banner then offers
+// it back, until the next banner says something else.
+function banner(text, prev){
+  undo = prev || undefined;
+  $('banner-msg').textContent = text; $('btn-undo').hidden = !undo;
+  $('banner').hidden = false; $('said').textContent = text;
+}
+$('btn-undo').onclick = () => {
+  if (!undo) return;
+  const p = undo;
+  endDemo();
+  det.parked = null;
+  save(p);
+  addLog('park', 'Previous spot restored');
+  banner('Previous spot restored.');
+};
 
 /* ---------- geolocation ---------- */
 function onFix(pos){
@@ -679,7 +711,7 @@ function requestHeading(){
 }
 
 /* ---------- actions ---------- */
-$('btn-track').onclick = () => (watchId == null ? startTracking() : stopTracking());
+$('btn-track').onclick = () => (watchId == null ? (endDemo(), startTracking()) : stopTracking());
 $('btn-settle').onclick = () => {
   settlingRestored = !det.candidate && !!det.unconfirmed?.restored;
   if (det.settle(Date.now())) banner('Saved where your drive stopped.');
@@ -706,6 +738,7 @@ $('btn-mark').onclick = () => {
   if (!navigator.geolocation){ banner('This browser has no geolocation support.'); return; }
   requestHeading();   // the only path that works on iPhone, so it has to ask too
   if (marking) return;   // a second tap while sampling would start a second watch
+  endDemo();
   marking = true;
   banner('Getting a precise fix…');
   sampleBestFix(navigator.geolocation, pos => {
@@ -714,10 +747,11 @@ $('btn-mark').onclick = () => {
     // You are standing at it: set here first, so the first paint says "in sight", not
     // "waiting for your position".
     here = {lat:c.latitude, lon:c.longitude, accuracy:c.accuracy};
+    const prev = load();
     save({lat:c.latitude, lon:c.longitude, accuracy:c.accuracy, atMs:t,
           mode:'car', confirmedAtMs:t, walkedAwayM:null});
     addLog('park', `Marked by hand (±${Math.round(c.accuracy)} m)`, t);
-    banner('Spot saved from your current position.');
+    banner('Spot saved from your current position.', prev);
   }, err => { marking = false; onGeoError(err); });
 };
 
@@ -781,12 +815,32 @@ $('btn-free').onclick = () => {
   }, err => { finding = false; onGeoError(err); }, {enableHighAccuracy:false, timeout:15000, maximumAge:60000});
 };
 
-$('btn-clear').onclick = () => { forget(); addLog('cancel', 'Stored spot forgotten'); };
+// During a replay, Forget clears the replay: the spot it would otherwise forget is your real one.
+$('btn-clear').onclick = () => {
+  if (demo){ endDemo(); return; }
+  const prev = load();
+  forget();
+  if (!prev) return;
+  addLog('cancel', 'Stored spot forgotten');
+  banner('Spot forgotten.', prev);
+};
 
 /* A scripted drive, so the detector can be watched working without a car. */
+function endDemo(){
+  if (!demo) return;
+  if (demoTimer){ clearInterval(demoTimer); demoTimer = null; }
+  here = demo.here;
+  demo = null;
+  det.reset();
+  restorePending();
+  $('btn-demo').textContent = 'Replay a sample drive';
+  banner(load() ? 'Replay over — this is your saved spot again.' : 'Replay over.');
+  paint();
+}
 $('btn-demo').onclick = () => {
-  if (demoTimer){ clearInterval(demoTimer); demoTimer = null; $('btn-demo').textContent = 'Replay a sample drive'; return; }
+  if (demo){ endDemo(); return; }
   stopTracking();
+  demo = { spot: null, here };
   det.reset();
   addLog('candidate', 'Replaying a scripted drive: 4 min at 47 km/h, a red light, then parking');
   const legs = [[13,150],[0,45],[13,100],[0,30],[1.4,150]];   // [m/s, seconds]
@@ -794,8 +848,9 @@ $('btn-demo').onclick = () => {
   let pos = {...start}, t = Date.now() - 500_000, li = 0, i = 0;
   $('btn-demo').textContent = 'Stop replay';
   demoTimer = setInterval(() => {
-    if (li >= legs.length){ clearInterval(demoTimer); demoTimer = null;
-      $('btn-demo').textContent = 'Replay a sample drive'; return; }
+    if (li >= legs.length){ clearInterval(demoTimer); demoTimer = null;   // the card keeps the result until End replay
+      $('btn-demo').textContent = 'End replay';
+      banner('That was a replay: your own spot is untouched. End replay to see it again.'); return; }
     const [sp, secs] = legs[li];
     for (let k = 0; k < 5; k++){                   // 5 simulated seconds per tick
       if (sp > 0){
