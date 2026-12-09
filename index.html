@@ -162,7 +162,18 @@ details.how p{margin:9px 0;max-width:64ch}
 details.how code{font-family:var(--f-mono);font-size:12.5px;background:var(--sunk);
   padding:1px 4px;border-radius:2px}
 details.how b{color:var(--ink)}
-.banner #btn-undo{margin-left:10px;padding:4px 12px}
+/* #banner answers a tap, so it docks to the bottom of the screen: in the page flow it sat
+   under the log, 75-500 px below the fold on a 390 px phone after every Mark or Forget, and
+   the Undo it offers was never seen (found on the live site 2026-12-09). test/toast.cjs. */
+#banner{position:fixed;z-index:5;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));
+  bottom:calc(12px + env(safe-area-inset-bottom));max-width:684px;margin:0 auto;
+  max-height:40vh;overflow:auto;display:flex;align-items:center;gap:6px 10px;
+  box-shadow:0 6px 24px rgba(0,0,0,.28)}
+#banner[hidden]{display:none}
+#banner-msg{flex:1 1 auto;min-width:0}
+#banner button{flex:0 0 auto;padding:4px 12px}
+#btn-banner-x{min-width:32px;padding:4px 8px}
+body:has(#banner:not([hidden])) .wrap{padding-bottom:160px}
 .banner{margin-top:16px;padding:11px 14px;border-radius:var(--r);font-size:13px;
   border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--accent-soft);
   color:var(--ink)}
@@ -256,7 +267,8 @@ a{color:var(--link)}
   </section>
 
   <div class="banner" id="banner" hidden><span id="banner-msg"></span>
-    <button id="btn-undo" type="button" hidden>Undo</button></div>
+    <button id="btn-undo" type="button" hidden>Undo</button>
+    <button id="btn-banner-x" type="button" aria-label="Dismiss">×</button></div>
   <div class="sr-only" id="said" role="status"></div>
 
   <details class="how">
@@ -299,11 +311,11 @@ a{color:var(--link)}
 </div>
 
 <script type="module">
-import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v22';
-import { LANDMARKS } from './landmarks.js?v=park-v22';
-import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext, stayLimit } from './zone.js?v=park-v22';
-import { MARKERS, LOTS } from './zones.js?v=park-v22';
-import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v22';
+import { ParkingDetector, haversine, bearing, headingFrom, turnTo, walkLink, sampleBestFix, guideWatch, screenKeeper, placeLabel, nearby, fixTime, shareSpot, STATE } from './detector.js?v=park-v23';
+import { LANDMARKS } from './landmarks.js?v=park-v23';
+import { zoneAt, zoneLine, freeLots, holidayNote, moveBy, moveByICS, freeNext, stayLimit } from './zone.js?v=park-v23';
+import { MARKERS, LOTS } from './zones.js?v=park-v23';
+import { cabinEstimate, heatLine, weatherURL, parseWeather, coarse } from './heat.js?v=park-v23';
 const awake = screenKeeper(navigator, document);
 // Apple Maps ships on every iPhone, iPad and Mac, so those get its walking route.
 const APPLE = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
@@ -599,6 +611,7 @@ function banner(text, prev){
   $('banner-msg').textContent = text; $('btn-undo').hidden = !undo;
   $('banner').hidden = false; $('said').textContent = text;
 }
+$('btn-banner-x').onclick = () => { undo = undefined; $('banner').hidden = true; };
 $('btn-undo').onclick = () => {
   if (!undo) return;
   const p = undo;
