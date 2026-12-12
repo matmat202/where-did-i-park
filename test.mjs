@@ -258,6 +258,13 @@ console.log('\n11. input guards, geometry and device speed (bin/mutate survivors
   const g = parked.guidance(offset(parked.parked, 150, 0));
   check('guidance points back south, ~150 m', g && Math.abs(g.distanceM - 150) <= 1 && Math.abs(g.bearingDeg - 180) <= 1,
     g && `${g.distanceM} m @ ${g.bearingDeg}`);
+  // guidance ROUNDS both numbers, and the +-1 tolerance above cannot tell round from floor.
+  // 150.7 m on a bearing of 0.6 deg comes back 150.70000 m at 180.60001 deg: both halves move
+  // if either Math.round becomes Math.floor, and a 150 m walk shown as 150 is not the point --
+  // the arrow being a degree out is.
+  const gx = parked.guidance(offset(parked.parked, 150.7, 0.6));
+  check('guidance rounds, it does not truncate: 150.70 m at 180.60 deg is 151 m @ 181',
+    gx.distanceM === 151 && gx.bearingDeg === 181, `${gx.distanceM} m @ ${gx.bearingDeg}`);
 }
 
 // Heading from device orientation. iOS Safari (the platform this is installed on) only ever
@@ -460,6 +467,10 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   check('derived speed: a first fix, or a repeat time, is 0 (never NaN or 1)',
     s._speedFor({ ...ORIGIN, t: T0 }) === 0 && s._speedFor({ ...ORIGIN, t: T0 }, a) === 0);
   check('bearing (0,0) -> (1,1) is 44.9956364553 deg (Python, independently)', Math.abs(bearing({ lat: 0, lon: 0 }, { lat: 1, lon: 1 }) - 44.99563645534488) < 1e-9);
+  // From the equator sin(lat1) is 0, so the whole sin(la1)*cos(la2)*cos(dLon) term of x drops
+  // out and the case above cannot see it at all: '*' -> '/' there survived at a full 254/271.
+  // Away from the equator it moves the answer by a fifth of a degree. (Python, independently.)
+  check('bearing (45,0) -> (46,1) is 34.6713518634 deg (Python, independently)', Math.abs(bearing({ lat: 45, lon: 0 }, { lat: 46, lon: 1 }) - 34.671351863444215) < 1e-9);
   check('iOS heading 360 is north, 0', headingFrom({ webkitCompassHeading: 360 }) === 0);
   check('turnTo from a NaN needle snaps to the target', turnTo(NaN, 90) === 90);
 }
@@ -532,6 +543,11 @@ console.log('\n12. thresholds stood on exactly, and the median (bin/mutate survi
   check('nearby: leaving needs 1.3x the radius once in sight (no flicker on the edge)',
     nearby(at(18, 5), car, { wasNear: true }) === 15 && nearby(at(18, 5), car) === null && nearby(at(20, 5), car, { wasNear: true }) === null);
   check('nearby: no position or no spot -> null', nearby(null, car) === null && nearby(at(1, 5), null) === null);
+  // The radius it REPORTS is rounded, and every case above lands on a radius that floors to the
+  // same metre (15, 50, or hypot(30,5) = 30.41). hypot(20,5) = 20.6155 is the first that does
+  // not, so it is the only one of these that can tell Math.round from Math.floor.
+  check('nearby: the radius it reports is rounded, not truncated (hypot(20,5) = 20.6 -> 21)',
+    nearby(at(18, 20), car) === 21, String(nearby(at(18, 20), car)));
   // A missing accuracy field reads as 0, not 1: the suite's own "no accuracy anywhere" case
   // floors at 15 either way, so the || 0 default was never pinned. 15.47 is the smallest
   // accuracy where hypot(0, a) and hypot(1, a) round to different metres.
@@ -1110,6 +1126,25 @@ console.log('\n14. a stop still waiting on the walk-away rule can be kept (settl
   check('settle keeps time, mode and accuracy of the stop', got.atMs === stop.t && got.mode === 'car' && got.accuracy === 10 && got.confirmedAtMs === f.at(-1).t + 500);
   check('settle marks itself: walkedAwayM null, settledAwayM is the distance so far',
     got.walkedAwayM === null && got.settledAwayM === Math.round(haversine(stop, f.at(-1))) && got.settledAwayM >= 9);
+  // settledAwayM is ROUNDED, and this trace's 10.0 m walk floors to the same metre, so neither
+  // the line above nor any other case could tell round from floor. 1.4 m/s for 9 s is 12.6 m.
+  {
+    const w = trace([{ speed: 13, seconds: 120, bearing: 90 }, { speed: 0, seconds: 20 }, { speed: 1.4, seconds: 9, bearing: 0 }]);
+    const r = run(w);
+    check('setup: the 12.6 m walk also leaves a candidate, not a confirmed park', r.d.candidate && r.parks.length === 0);
+    const s13 = r.d.settle(w.at(-1).t + 500);
+    check('settle rounds the distance it saves: 12.6 m is 13, not 12', s13.settledAwayM === 13, String(s13.settledAwayM));
+  }
+  // Its confirmed-park twin, walkedAwayM, is rounded too and was equally unobserved: a park
+  // confirms on the FIRST fix past walkAwayM (25 m), so the distance saved is 25 plus a fraction
+  // of one step, and at 1.4 m/s that is 25.2 -- the same metre either way. 1.35 m/s crosses at
+  // 25.65, which is 26 rounded and 25 truncated.
+  {
+    const w = trace([{ speed: 13, seconds: 120, bearing: 90 }, { speed: 0, seconds: 80 }, { speed: 1.35, seconds: 20, bearing: 0 }]);
+    const r = run(w);
+    check('a park confirms after 80 s stopped and 25 m walked', r.parks.length === 1, String(r.parks.length));
+    check('park rounds how far you walked: 25.65 m is 26, not 25', r.parks[0].at.walkedAwayM === 26, String(r.parks[0].at.walkedAwayM));
+  }
   {
     const x = new ParkingDetector({}, e => { if (e.type === 'park') seen = x.candidate; });
     let seen = 'unset'; for (const p of f) x.push(p); x.settle(f.at(-1).t + 1);
